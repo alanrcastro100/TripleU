@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+*.u3settings.json
+.tripleu-backups/
+.DS_Store
+Thumbs.db

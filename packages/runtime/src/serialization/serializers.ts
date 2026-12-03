@@ -1,0 +1,476 @@
+import type { ViewportConfig } from "../render/SnapshotBuilder.js";
+import { Camera } from "../scene/Camera.js";
+import { Entity, type ColliderConfig } from "../scene/Entity.js";
+import { EntitySprite, type NineSliceConfig } from "../scene/EntitySprite.js";
+import { EntityText, type TextMode, type TextStyleConfig } from "../scene/EntityText.js";
+import { EntityTilingSprite } from "../scene/EntityTilingSprite.js";
+import { Node, type RenderSpace } from "../scene/Node.js";
+import { Scene } from "../scene/Scene.js";
+import type { Transform2DData } from "../scene/Transform2D.js";
+import type { JsonValue } from "../scripting/Script.js";
+import type { ScriptHost } from "../scripting/ScriptHost.js";
+import { MissingAssetError, SchemaValidationError } from "./errors.js";
+
+export type AssetType = "texture" | "audio" | "font" | "bitmapFont";
+
+export interface AssetEntry {
+  readonly key: string;
+  readonly type: AssetType;
+  readonly path: string;
+  readonly meta?: Record<string, unknown>;
+}
+
+export interface PathRegistryEntry {
+  readonly key: string;
+  readonly path: string;
+}
+
+export interface AudioBusConfig {
+  readonly id: string;
+  readonly name: string;
+  readonly volume: number;
+  readonly mute: boolean;
+  readonly maxConcurrent: number | null;
+  readonly onOverflow: "reject" | "stealOldest";
+  readonly effects: readonly unknown[];
+}
+
+export interface ProjectManifest {
+  readonly formatVersion: 1;
+  readonly name: string;
+  readonly seed: number;
+  readonly entrySceneId: string;
+  readonly settings: {
+    readonly tickRate: number;
+    readonly maxCatchUpTicks: number;
+    readonly viewport: ViewportConfig;
+    readonly physics: {
+      readonly adapter: "none" | "simple" | "rapier";
+    };
+    readonly audio?: {
+      readonly buses: readonly AudioBusConfig[];
+    };
+    readonly export?: {
+      readonly targets: readonly string[];
+    };
+  };
+  readonly assets: Readonly<Record<string, AssetEntry>>;
+  readonly scenes: Readonly<Record<string, PathRegistryEntry>>;
+  readonly scripts: Readonly<Record<string, PathRegistryEntry>>;
+}
+
+export type SerializedNodeType =
+  | "Scene"
+  | "Node"
+  | "Entity"
+  | "EntitySprite"
+  | "EntityTilingSprite"
+  | "EntityText"
+  | "Camera"
+  | "CoreSys"
+  | "CoreSysGrid"
+  | "CoreSysGridSeq"
+  | "SoundBasic"
+  | "SoundComplex"
+  | "SceneInstance";
+
+export interface SerializedScriptBinding {
+  readonly scriptId: string;
+  readonly props?: Record<string, JsonValue>;
+}
+
+export interface SerializedNode {
+  readonly id: string;
+  readonly type: SerializedNodeType;
+  readonly name?: string;
+  readonly enabled?: boolean;
+  readonly transform?: Partial<Transform2DData>;
+  readonly zIndex?: number;
+  readonly visible?: boolean;
+  readonly space?: RenderSpace;
+  readonly assetId?: string;
+  readonly tint?: number;
+  readonly alpha?: number;
+  readonly nineSlice?: NineSliceConfig;
+  readonly width?: number;
+  readonly height?: number;
+  readonly tilePositionX?: number;
+  readonly tilePositionY?: number;
+  readonly tileScaleX?: number;
+  readonly tileScaleY?: number;
+  readonly tileRotation?: number;
+  readonly text?: string;
+  readonly mode?: TextMode;
+  readonly fontAssetId?: string;
+  readonly style?: TextStyleConfig;
+  readonly zoom?: number;
+  readonly active?: boolean;
+  readonly collider?: ColliderConfig;
+  readonly scripts?: readonly SerializedScriptBinding[];
+  readonly instanceOf?: string;
+  readonly overrides?: Readonly<Record<string, Partial<SerializedNode>>>;
+  readonly children?: readonly SerializedNode[];
+  readonly editor?: Record<string, unknown>;
+}
+
+export interface SceneDocument {
+  readonly formatVersion: 1;
+  readonly id: string;
+  readonly name: string;
+  readonly root: SerializedNode;
+}
+
+export interface SceneBuildContext {
+  readonly manifest: ProjectManifest;
+  readonly scriptHost: ScriptHost;
+  readonly resolveScene?: (sceneId: string) => SceneDocument;
+}
+
+const VALID_ASSET_TYPES = new Set<string>(["texture", "audio", "font", "bitmapFont"]);
+const VALID_SCALE_MODES = new Set<string>(["letterbox", "stretch", "integer"]);
+const VALID_PHYSICS_ADAPTERS = new Set<string>(["none", "simple", "rapier"]);
+const VALID_NODE_TYPES = new Set<string>([
+  "Scene",
+  "Node",
+  "Entity",
+  "EntitySprite",
+  "EntityTilingSprite",
+  "EntityText",
+  "Camera",
+  "CoreSys",
+  "CoreSysGrid",
+  "CoreSysGridSeq",
+  "SoundBasic",
+  "SoundComplex",
+  "SceneInstance",
+]);
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function expectString(v: unknown, path: string): string {
+  if (typeof v !== "string" || v.length === 0) {
+    throw new SchemaValidationError(path, "expected non-empty string");
+  }
+  return v;
+}
+
+function expectFiniteNumber(v: unknown, path: string): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) {
+    throw new SchemaValidationError(path, "expected finite number");
+  }
+  return v;
+}
+
+export function parseProjectManifest(raw: unknown): ProjectManifest {
+  if (!isRecord(raw)) {
+    throw new SchemaValidationError("$", "expected JSON object");
+  }
+  if (raw.formatVersion !== 1) {
+    throw new SchemaValidationError("$.formatVersion", "expected formatVersion 1");
+  }
+
+  const name = expectString(raw.name, "$.name");
+  const seed = expectFiniteNumber(raw.seed, "$.seed");
+  const entrySceneId = expectString(raw.entrySceneId, "$.entrySceneId");
+
+  if (!isRecord(raw.settings)) {
+    throw new SchemaValidationError("$.settings", "expected object");
+  }
+  const tickRate = expectFiniteNumber(raw.settings.tickRate, "$.settings.tickRate");
+  if (tickRate < 15 || tickRate > 240) {
+    throw new SchemaValidationError("$.settings.tickRate", "must be in [15, 240]");
+  }
+  const maxCatchUpTicks =
+    raw.settings.maxCatchUpTicks !== undefined
+      ? expectFiniteNumber(raw.settings.maxCatchUpTicks, "$.settings.maxCatchUpTicks")
+      : 5;
+  if (!Number.isInteger(maxCatchUpTicks) || maxCatchUpTicks < 1 || maxCatchUpTicks > 60) {
+    throw new SchemaValidationError(
+      "$.settings.maxCatchUpTicks",
+      "must be an integer in [1, 60]",
+    );
+  }
+
+  const vp = raw.settings.viewport;
+  if (!isRecord(vp)) {
+    throw new SchemaValidationError("$.settings.viewport", "expected object");
+  }
+  const vpWidth = expectFiniteNumber(vp.width, "$.settings.viewport.width");
+  const vpHeight = expectFiniteNumber(vp.height, "$.settings.viewport.height");
+  if (vpWidth <= 0 || vpHeight <= 0) {
+    throw new SchemaValidationError("$.settings.viewport", "width and height must be > 0");
+  }
+  const scaleMode = expectString(vp.scaleMode, "$.settings.viewport.scaleMode");
+  if (!VALID_SCALE_MODES.has(scaleMode)) {
+    throw new SchemaValidationError(
+      "$.settings.viewport.scaleMode",
+      `invalid scaleMode "${scaleMode}"`,
+    );
+  }
+  if (typeof vp.pixelArt !== "boolean") {
+    throw new SchemaValidationError("$.settings.viewport.pixelArt", "expected boolean");
+  }
+
+  const phys = raw.settings.physics;
+  if (!isRecord(phys)) {
+    throw new SchemaValidationError("$.settings.physics", "expected object");
+  }
+  const adapter = expectString(phys.adapter, "$.settings.physics.adapter");
+  if (!VALID_PHYSICS_ADAPTERS.has(adapter)) {
+    throw new SchemaValidationError(
+      "$.settings.physics.adapter",
+      `invalid adapter "${adapter}"`,
+    );
+  }
+
+  if (!isRecord(raw.assets)) {
+    throw new SchemaValidationError("$.assets", "expected object");
+  }
+  const assets: Record<string, AssetEntry> = {};
+  for (const [id, entry] of Object.entries(raw.assets)) {
+    const p = `$.assets["${id}"]`;
+    if (!isRecord(entry)) {
+      throw new SchemaValidationError(p, "expected object");
+    }
+    const type = expectString(entry.type, `${p}.type`);
+    if (!VALID_ASSET_TYPES.has(type)) {
+      throw new SchemaValidationError(`${p}.type`, `invalid asset type "${type}"`);
+    }
+    assets[id] = {
+      key: expectString(entry.key, `${p}.key`),
+      type: type as AssetType,
+      path: expectString(entry.path, `${p}.path`),
+      ...(isRecord(entry.meta) ? { meta: entry.meta } : {}),
+    };
+  }
+
+  if (!isRecord(raw.scenes)) {
+    throw new SchemaValidationError("$.scenes", "expected object");
+  }
+  const scenes: Record<string, PathRegistryEntry> = {};
+  for (const [id, entry] of Object.entries(raw.scenes)) {
+    const p = `$.scenes["${id}"]`;
+    if (!isRecord(entry)) throw new SchemaValidationError(p, "expected object");
+    scenes[id] = {
+      key: expectString(entry.key, `${p}.key`),
+      path: expectString(entry.path, `${p}.path`),
+    };
+  }
+
+  if (!isRecord(raw.scripts)) {
+    throw new SchemaValidationError("$.scripts", "expected object");
+  }
+  const scripts: Record<string, PathRegistryEntry> = {};
+  for (const [id, entry] of Object.entries(raw.scripts)) {
+    const p = `$.scripts["${id}"]`;
+    if (!isRecord(entry)) throw new SchemaValidationError(p, "expected object");
+    scripts[id] = {
+      key: expectString(entry.key, `${p}.key`),
+      path: expectString(entry.path, `${p}.path`),
+    };
+  }
+
+  return {
+    formatVersion: 1,
+    name,
+    seed,
+    entrySceneId,
+    settings: {
+      tickRate,
+      maxCatchUpTicks,
+      viewport: {
+        width: vpWidth,
+        height: vpHeight,
+        scaleMode: scaleMode as ViewportConfig["scaleMode"],
+        pixelArt: vp.pixelArt,
+      },
+      physics: {
+        adapter: adapter as "none" | "simple" | "rapier",
+      },
+    },
+    assets,
+    scenes,
+    scripts,
+  };
+}
+
+function validateSerializedNode(raw: unknown, path: string): SerializedNode {
+  if (!isRecord(raw)) {
+    throw new SchemaValidationError(path, "expected node object");
+  }
+  expectString(raw.id, `${path}.id`);
+  const type = expectString(raw.type, `${path}.type`);
+  if (!VALID_NODE_TYPES.has(type)) {
+    throw new SchemaValidationError(`${path}.type`, `unknown node type "${type}"`);
+  }
+  if (type === "SceneInstance") {
+    expectString(raw.instanceOf, `${path}.instanceOf`);
+  }
+  if (raw.children !== undefined) {
+    if (!Array.isArray(raw.children)) {
+      throw new SchemaValidationError(`${path}.children`, "expected array");
+    }
+    raw.children.forEach((child, idx) =>
+      validateSerializedNode(child, `${path}.children[${idx}]`),
+    );
+  }
+  return raw as unknown as SerializedNode;
+}
+
+export function parseSceneDocument(raw: unknown): SceneDocument {
+  if (!isRecord(raw)) {
+    throw new SchemaValidationError("$", "expected JSON object");
+  }
+  if (raw.formatVersion !== 1) {
+    throw new SchemaValidationError("$.formatVersion", "expected formatVersion 1");
+  }
+  const id = expectString(raw.id, "$.id");
+  const name = expectString(raw.name, "$.name");
+  const root = validateSerializedNode(raw.root, "$.root");
+  if (root.type !== "Scene") {
+    throw new SchemaValidationError("$.root.type", 'root node must have type "Scene"');
+  }
+
+  return { formatVersion: 1, id, name, root };
+}
+
+function assertAssetExists(
+  manifest: ProjectManifest,
+  assetId: string,
+  expectedTypes: readonly AssetType[],
+  nodeId: string,
+): void {
+  const entry = manifest.assets[assetId];
+  if (!entry) {
+    throw new MissingAssetError(assetId, `referenced by node "${nodeId}"`);
+  }
+  if (!expectedTypes.includes(entry.type)) {
+    throw new MissingAssetError(
+      assetId,
+      `asset type "${entry.type}" invalid for node "${nodeId}" (expected ${expectedTypes.join(" | ")})`,
+    );
+  }
+}
+
+function hydrateEntityFields(entity: Entity, data: SerializedNode): void {
+  if (data.transform) entity.transform.set(data.transform);
+  if (data.zIndex !== undefined) entity.zIndex = data.zIndex;
+  if (data.visible !== undefined) entity.visible = data.visible;
+  if (data.space !== undefined) entity.space = data.space;
+  if (data.collider !== undefined) entity.collider = { ...data.collider };
+}
+
+function instantiateNode(data: SerializedNode, ctx: SceneBuildContext): Node {
+  let node: Node;
+
+  switch (data.type) {
+    case "Scene":
+      node = new Scene(data.id, data.name);
+      break;
+    case "Node":
+      node = new Node(data.id, data.name);
+      break;
+    case "Entity": {
+      const e = new Entity(data.id, data.name);
+      hydrateEntityFields(e, data);
+      node = e;
+      break;
+    }
+    case "EntitySprite": {
+      const assetId = data.assetId ?? "";
+      assertAssetExists(ctx.manifest, assetId, ["texture"], data.id);
+      const s = new EntitySprite(data.id, data.name, assetId);
+      hydrateEntityFields(s, data);
+      if (data.tint !== undefined) s.tint = data.tint;
+      if (data.alpha !== undefined) s.alpha = data.alpha;
+      if (data.nineSlice !== undefined) s.nineSlice = { ...data.nineSlice };
+      node = s;
+      break;
+    }
+    case "EntityTilingSprite": {
+      const assetId = data.assetId ?? "";
+      assertAssetExists(ctx.manifest, assetId, ["texture"], data.id);
+      const ts = new EntityTilingSprite(
+        data.id,
+        data.name,
+        assetId,
+        data.width ?? 64,
+        data.height ?? 64,
+      );
+      hydrateEntityFields(ts, data);
+      if (data.tilePositionX !== undefined) ts.tilePositionX = data.tilePositionX;
+      if (data.tilePositionY !== undefined) ts.tilePositionY = data.tilePositionY;
+      if (data.tileScaleX !== undefined) ts.tileScaleX = data.tileScaleX;
+      if (data.tileScaleY !== undefined) ts.tileScaleY = data.tileScaleY;
+      if (data.tileRotation !== undefined) ts.tileRotation = data.tileRotation;
+      if (data.tint !== undefined) ts.tint = data.tint;
+      if (data.alpha !== undefined) ts.alpha = data.alpha;
+      node = ts;
+      break;
+    }
+    case "EntityText": {
+      const mode: TextMode = data.mode ?? "standard";
+      const fontAssetId = data.fontAssetId ?? null;
+      if (mode === "bitmap") {
+        assertAssetExists(ctx.manifest, fontAssetId ?? "", ["bitmapFont"], data.id);
+      } else if (fontAssetId !== null) {
+        assertAssetExists(ctx.manifest, fontAssetId, ["font"], data.id);
+      }
+      const txt = new EntityText(
+        data.id,
+        data.name,
+        data.text ?? "",
+        mode,
+        data.style ?? { fontSize: 16, fill: 0xffffff },
+        fontAssetId,
+      );
+      hydrateEntityFields(txt, data);
+      if (data.tint !== undefined) txt.tint = data.tint;
+      if (data.alpha !== undefined) txt.alpha = data.alpha;
+      node = txt;
+      break;
+    }
+    case "Camera": {
+      const cam = new Camera(data.id, data.name, data.zoom ?? 1);
+      hydrateEntityFields(cam, data);
+      if (data.active !== undefined) cam.active = data.active;
+      node = cam;
+      break;
+    }
+    default:
+      // Forward-compatible placeholder for v0.2+ CoreSys / Sound / v0.4 SceneInstance
+      node = new Node(data.id, data.name);
+      break;
+  }
+
+  if (data.enabled !== undefined) {
+    node.enabled = data.enabled;
+  }
+
+  if (data.scripts) {
+    for (const binding of data.scripts) {
+      ctx.scriptHost.attachScript(node, binding.scriptId, binding.props);
+    }
+  }
+
+  if (data.children) {
+    for (const childData of data.children) {
+      node.addChild(instantiateNode(childData, ctx));
+    }
+  }
+
+  return node;
+}
+
+export function buildSceneFromDocument(
+  doc: SceneDocument,
+  ctx: SceneBuildContext,
+): Scene {
+  const root = instantiateNode(doc.root, ctx);
+  if (!(root instanceof Scene)) {
+    throw new SchemaValidationError("$.root", "failed to instantiate Scene root");
+  }
+  return root;
+}
