@@ -1,11 +1,15 @@
 import type { ViewportConfig } from "../render/SnapshotBuilder.js";
 import { Camera } from "../scene/Camera.js";
+import { CoreSys } from "../scene/CoreSys.js";
+import { CoreSysGrid } from "../scene/CoreSysGrid.js";
+import { CoreSysGridSeq, type GridOrientation } from "../scene/CoreSysGridSeq.js";
 import { Entity, type ColliderConfig } from "../scene/Entity.js";
 import { EntitySprite, type NineSliceConfig } from "../scene/EntitySprite.js";
 import { EntityText, type TextMode, type TextStyleConfig } from "../scene/EntityText.js";
 import { EntityTilingSprite } from "../scene/EntityTilingSprite.js";
 import { Node, type RenderSpace } from "../scene/Node.js";
 import { Scene } from "../scene/Scene.js";
+import { SoundBasic } from "../scene/Sound.js";
 import type { Transform2DData } from "../scene/Transform2D.js";
 import type { JsonValue } from "../scripting/Script.js";
 import type { ScriptHost } from "../scripting/ScriptHost.js";
@@ -106,6 +110,17 @@ export interface SerializedNode {
   readonly zoom?: number;
   readonly active?: boolean;
   readonly collider?: ColliderConfig;
+  readonly offsetX?: number;
+  readonly offsetY?: number;
+  readonly cellWidth?: number;
+  readonly cellHeight?: number;
+  readonly cols?: number;
+  readonly rows?: number;
+  readonly orientation?: GridOrientation;
+  readonly busId?: string;
+  readonly volume?: number;
+  readonly loop?: boolean;
+  readonly autoplay?: boolean;
   readonly scripts?: readonly SerializedScriptBinding[];
   readonly instanceOf?: string;
   readonly overrides?: Readonly<Record<string, Partial<SerializedNode>>>;
@@ -225,6 +240,75 @@ export function parseProjectManifest(raw: unknown): ProjectManifest {
     );
   }
 
+  let audioSettings: { readonly buses: readonly AudioBusConfig[] } | undefined;
+  if (raw.settings.audio !== undefined) {
+    if (!isRecord(raw.settings.audio)) {
+      throw new SchemaValidationError("$.settings.audio", "expected object");
+    }
+    if (!Array.isArray(raw.settings.audio.buses)) {
+      throw new SchemaValidationError("$.settings.audio.buses", "expected array");
+    }
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+    const buses: AudioBusConfig[] = [];
+    for (let i = 0; i < raw.settings.audio.buses.length; i++) {
+      const b = raw.settings.audio.buses[i];
+      const p = `$.settings.audio.buses[${i}]`;
+      if (!isRecord(b)) {
+        throw new SchemaValidationError(p, "expected object");
+      }
+      const id = expectString(b.id, `${p}.id`);
+      const busName = expectString(b.name, `${p}.name`);
+      if (seenIds.has(id)) {
+        throw new SchemaValidationError(`${p}.id`, `duplicate bus id "${id}"`);
+      }
+      if (seenNames.has(busName)) {
+        throw new SchemaValidationError(`${p}.name`, `duplicate bus name "${busName}"`);
+      }
+      seenIds.add(id);
+      seenNames.add(busName);
+
+      const volume = expectFiniteNumber(b.volume, `${p}.volume`);
+      if (volume < 0 || volume > 1) {
+        throw new SchemaValidationError(`${p}.volume`, "must be in [0, 1]");
+      }
+      if (typeof b.mute !== "boolean") {
+        throw new SchemaValidationError(`${p}.mute`, "expected boolean");
+      }
+      let maxConcurrent: number | null;
+      if (b.maxConcurrent === null) {
+        maxConcurrent = null;
+      } else {
+        const mc = expectFiniteNumber(b.maxConcurrent, `${p}.maxConcurrent`);
+        if (!Number.isInteger(mc) || mc < 1) {
+          throw new SchemaValidationError(
+            `${p}.maxConcurrent`,
+            "must be null or a positive integer",
+          );
+        }
+        maxConcurrent = mc;
+      }
+      const onOverflow = expectString(b.onOverflow, `${p}.onOverflow`);
+      if (onOverflow !== "reject" && onOverflow !== "stealOldest") {
+        throw new SchemaValidationError(
+          `${p}.onOverflow`,
+          `invalid onOverflow "${onOverflow}"`,
+        );
+      }
+      const effects = Array.isArray(b.effects) ? b.effects : [];
+      buses.push({
+        id,
+        name: busName,
+        volume,
+        mute: b.mute,
+        maxConcurrent,
+        onOverflow,
+        effects,
+      });
+    }
+    audioSettings = { buses };
+  }
+
   if (!isRecord(raw.assets)) {
     throw new SchemaValidationError("$.assets", "expected object");
   }
@@ -289,6 +373,7 @@ export function parseProjectManifest(raw: unknown): ProjectManifest {
       physics: {
         adapter: adapter as "none" | "simple" | "rapier",
       },
+      ...(audioSettings ? { audio: audioSettings } : {}),
     },
     assets,
     scenes,
@@ -439,8 +524,46 @@ function instantiateNode(data: SerializedNode, ctx: SceneBuildContext): Node {
       node = cam;
       break;
     }
+    case "CoreSys": {
+      node = new CoreSys(data.id, data.name);
+      break;
+    }
+    case "CoreSysGrid": {
+      node = new CoreSysGrid(data.id, data.name, {
+        offsetX: data.offsetX ?? 0,
+        offsetY: data.offsetY ?? 0,
+        cellWidth: data.cellWidth ?? 32,
+        cellHeight: data.cellHeight ?? 32,
+        cols: data.cols ?? 1,
+        rows: data.rows ?? 1,
+      });
+      break;
+    }
+    case "CoreSysGridSeq": {
+      node = new CoreSysGridSeq(data.id, data.name, {
+        offsetX: data.offsetX ?? 0,
+        offsetY: data.offsetY ?? 0,
+        cellWidth: data.cellWidth ?? 32,
+        cellHeight: data.cellHeight ?? 32,
+        cols: data.cols ?? 1,
+        rows: data.rows ?? 1,
+        ...(data.orientation !== undefined ? { orientation: data.orientation } : {}),
+      });
+      break;
+    }
+    case "SoundBasic": {
+      const assetId = data.assetId ?? "";
+      assertAssetExists(ctx.manifest, assetId, ["audio"], data.id);
+      node = new SoundBasic(data.id, data.name, assetId, {
+        ...(data.busId !== undefined ? { busId: data.busId } : {}),
+        ...(data.volume !== undefined ? { volume: data.volume } : {}),
+        ...(data.loop !== undefined ? { loop: data.loop } : {}),
+        ...(data.autoplay !== undefined ? { autoplay: data.autoplay } : {}),
+      });
+      break;
+    }
     default:
-      // Forward-compatible placeholder for v0.2+ CoreSys / Sound / v0.4 SceneInstance
+      // Forward-compatible placeholder for v0.4 SceneInstance / v0.6 SoundComplex
       node = new Node(data.id, data.name);
       break;
   }

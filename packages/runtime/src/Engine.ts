@@ -1,3 +1,4 @@
+import { AudioManager } from "./audio/AudioManager.js";
 import { EventBus, type Unsubscribe } from "./core/EventBus.js";
 import { TickRateManager, type TickStepInfo } from "./core/TickRateManager.js";
 import { TimerManager } from "./core/TimerManager.js";
@@ -6,6 +7,7 @@ import {
   type CameraProjection,
   type InputFrame,
 } from "./input/InputManager.js";
+import { SimplePhysicsAdapter } from "./physics/SimplePhysicsAdapter.js";
 import {
   HeadlessPlatformAdapter,
   MemoryStorageAdapter,
@@ -20,8 +22,9 @@ import { SnapshotBuilder, type RenderSnapshot } from "./render/SnapshotBuilder.j
 import { Entity } from "./scene/Entity.js";
 import type { Node } from "./scene/Node.js";
 import { Scene } from "./scene/Scene.js";
+import { SoundBasic } from "./scene/Sound.js";
 import type { ScriptConstructor } from "./scripting/Script.js";
-import type { AudioApi, PhysicsApi, SceneApi } from "./scripting/ScriptContext.js";
+import type { PhysicsApi, SceneApi } from "./scripting/ScriptContext.js";
 import { ScriptHost } from "./scripting/ScriptHost.js";
 import { MissingAssetError } from "./serialization/errors.js";
 import {
@@ -46,12 +49,12 @@ export class Engine {
   readonly events: EventBus;
   readonly timers: TimerManager;
   readonly input: InputManager;
+  readonly audio: AudioManager;
   readonly scriptHost: ScriptHost;
 
   private readonly manifest: ProjectManifest;
   private readonly sceneDocs: Readonly<Record<string, SceneDocument>>;
   private readonly snapshotBuilder: SnapshotBuilder;
-  private readonly audioBackend: AudioBackend;
   private readonly physicsAdapter: PhysicsAdapter;
   private readonly storageAdapter: StorageAdapter;
   private readonly platformAdapter: PlatformAdapter;
@@ -60,6 +63,7 @@ export class Engine {
   private _lastSnapshot: RenderSnapshot | null = null;
   private readonly snapshotListeners = new Set<(snapshot: RenderSnapshot) => void>();
   private readonly pendingDestroys: Node[] = [];
+  private readonly autoplayVoiceIds: string[] = [];
   private nextDynamicId = 1;
   private activeSceneId: string;
 
@@ -77,18 +81,23 @@ export class Engine {
     this.input = new InputManager();
     this.snapshotBuilder = new SnapshotBuilder(options.manifest.settings.viewport);
 
-    this.audioBackend = options.audioBackend ?? new NullAudioBackend();
-    this.physicsAdapter = options.physicsAdapter ?? new NullPhysicsAdapter();
+    const audioBackend = options.audioBackend ?? new NullAudioBackend();
+    this.audio = new AudioManager({
+      backend: audioBackend,
+      ...(options.manifest.settings.audio?.buses
+        ? { buses: options.manifest.settings.audio.buses }
+        : {}),
+      events: this.events,
+      manifest: options.manifest,
+    });
+
+    this.physicsAdapter =
+      options.physicsAdapter ??
+      (options.manifest.settings.physics.adapter === "simple"
+        ? new SimplePhysicsAdapter()
+        : new NullPhysicsAdapter());
     this.storageAdapter = options.storageAdapter ?? new MemoryStorageAdapter();
     this.platformAdapter = options.platformAdapter ?? new HeadlessPlatformAdapter();
-
-    const audioApi: AudioApi = {
-      play: () => null,
-      stop: () => {},
-      transition: () => {},
-      setBusVolume: (busId, volume) => this.audioBackend.setBusGain(busId, volume),
-      setBusMute: (busId, mute) => this.audioBackend.setBusMute(busId, mute),
-    };
 
     const physicsApi: PhysicsApi = {
       overlapBox: (x, y, w, h, mask) => this.physicsAdapter.overlapBox(x, y, w, h, mask),
@@ -129,7 +138,7 @@ export class Engine {
       eventBus: this.events,
       timerManager: this.timers,
       inputApi: this.input,
-      audioApi,
+      audioApi: this.audio,
       sceneApi,
       physicsApi,
       storageApi: this.storageAdapter,
@@ -161,6 +170,14 @@ export class Engine {
     }
 
     // Detach previous scene cleanly
+    for (const voiceId of this.autoplayVoiceIds.splice(0, this.autoplayVoiceIds.length)) {
+      this.audio.stop(voiceId, 0);
+    }
+    this._currentScene.traversePreOrder((node) => {
+      if (node instanceof Entity) {
+        this.physicsAdapter.unregisterEntity(node.id);
+      }
+    }, true);
     this.scriptHost.detachSubtree(this._currentScene);
     this.scriptHost.clear();
     this.events.clear();
@@ -177,6 +194,15 @@ export class Engine {
     this._currentScene.traversePreOrder((node) => {
       if (node instanceof Entity) {
         this.physicsAdapter.registerEntity(node);
+      } else if (node instanceof SoundBasic && node.autoplay && node.enabled) {
+        const voiceId = this.audio.play(node.assetId, {
+          bus: node.busId,
+          volume: node.volume,
+          loop: node.loop,
+        });
+        if (voiceId !== null) {
+          this.autoplayVoiceIds.push(voiceId);
+        }
       }
     }, true);
   }
@@ -214,12 +240,15 @@ export class Engine {
   }
 
   dispose(): void {
+    for (const voiceId of this.autoplayVoiceIds.splice(0, this.autoplayVoiceIds.length)) {
+      this.audio.stop(voiceId, 0);
+    }
     this.scriptHost.detachSubtree(this._currentScene);
     this.scriptHost.clear();
     this.events.clear();
     this.timers.clear();
     this.snapshotListeners.clear();
-    this.audioBackend.dispose();
+    this.audio.dispose();
     this.physicsAdapter.dispose();
   }
 
@@ -238,7 +267,15 @@ export class Engine {
     this.scriptHost.tickScene(this._currentScene, info.dt);
 
     // Phase 5: Physics Step
+    const entityMap = new Map<string, Entity>();
+    this._currentScene.traversePreOrder((node) => {
+      if (node instanceof Entity) {
+        entityMap.set(node.id, node);
+        this.physicsAdapter.syncToPhysics(node);
+      }
+    }, true);
     const collisions = this.physicsAdapter.step(info.dt);
+    this.physicsAdapter.syncFromPhysics(entityMap);
     for (const ev of collisions) {
       this.events.emit(`physics:${ev.type}`, ev);
     }

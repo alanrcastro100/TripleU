@@ -1,0 +1,21 @@
+{
+  "name": "@tripleu/starter-game",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tripleu/audio-webaudio": "workspace:*",
+    "@tripleu/renderer-pixi": "workspace:*",
+    "@tripleu/runtime": "workspace:*",
+    "pixi.js": "^8.8.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

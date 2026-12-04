@@ -174,6 +174,7 @@ Every `.u3scene.json` defines a reusable node subtree. It can be loaded as a top
 - **Cycle detection:** The loader tracks the active scene UUID stack; circular `SceneInstance` chains throw `CyclicSceneInstanceError` at load time.
 - **Deterministic IDs on instancing:** Instanced child IDs are deterministically prefixed as `${instanceNode.id}/${child.id}`.
 - **Editor namespace:** Any `"editor": { ... }` object on a node is ignored by `@tripleu/runtime` and preserved verbatim on Editor save.
+- **Collider config:** Optional `collider` on `Entity` nodes (`{ shape: "box" | "circle", width?, height?, radius?, isTrigger, isStatic?, layer, mask }`), where `isStatic` defaults to `false` (immovable solid when `true`).
 - **Validation:** `@tripleu/runtime` validates `.u3proj` and `.u3scene.json` with a zero-dependency typed validator, throwing `SchemaValidationError` with exact JSON path details on malformed input.
 
 ---

@@ -1,3 +1,16 @@
+export {
+  AudioManager,
+  DEFAULT_AUDIO_BUSES,
+  UnknownAudioBusError,
+  UnknownSoundError,
+  type AudioManagerOptions,
+  type AudioTrackEndedPayload,
+} from "./audio/AudioManager.js";
+export {
+  RecordingAudioBackend,
+  type RecordedAudioCommand,
+} from "./audio/RecordingAudioBackend.js";
+
 export { EventBus, EventRecursionError, type EventHandler, type Unsubscribe } from "./core/EventBus.js";
 export { createPrng, hash32 } from "./core/prng.js";
 export {
@@ -16,6 +29,11 @@ export {
   type PointerState,
   type RawPointerEvent,
 } from "./input/InputManager.js";
+
+export {
+  SimplePhysicsAdapter,
+  type SimplePhysicsOptions,
+} from "./physics/SimplePhysicsAdapter.js";
 
 export {
   HeadlessPlatformAdapter,
@@ -43,12 +61,26 @@ export {
 } from "./render/SnapshotBuilder.js";
 
 export { Camera } from "./scene/Camera.js";
+export { CoreSys } from "./scene/CoreSys.js";
+export {
+  CoreSysGrid,
+  type CellAlign,
+  type CoreSysGridConfig,
+  type GridCell,
+  type WorldPoint,
+} from "./scene/CoreSysGrid.js";
+export {
+  CoreSysGridSeq,
+  type CoreSysGridSeqConfig,
+  type GridOrientation,
+} from "./scene/CoreSysGridSeq.js";
 export { Entity, type ColliderConfig } from "./scene/Entity.js";
 export { EntitySprite, type NineSliceConfig } from "./scene/EntitySprite.js";
 export { EntityText, type TextMode, type TextStyleConfig } from "./scene/EntityText.js";
 export { EntityTilingSprite } from "./scene/EntityTilingSprite.js";
 export { HierarchyCycleError, Node, type RenderSpace } from "./scene/Node.js";
 export { Scene } from "./scene/Scene.js";
+export { Sound, SoundBasic, type SoundBasicOptions } from "./scene/Sound.js";
 export {
   Transform2D,
   composeLocalMatrix,

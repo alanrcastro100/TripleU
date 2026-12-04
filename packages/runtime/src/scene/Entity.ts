@@ -15,6 +15,7 @@ export interface ColliderConfig {
   height?: number;
   radius?: number;
   isTrigger: boolean;
+  isStatic?: boolean;
   layer: number;
   mask: number;
 }
