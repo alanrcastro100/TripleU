@@ -1,0 +1,21 @@
+{
+  "app.title": "Editor TripleU",
+  "nav.welcome": "Inicio",
+  "nav.sceneEditor": "Editor de Escenas",
+  "nav.projectDetails": "Detalles del Proyecto",
+  "nav.files": "Archivos",
+  "nav.scripts": "Scripts",
+  "nav.settings": "Configuración",
+  "toolbar.save": "Guardar",
+  "toolbar.undo": "Deshacer",
+  "toolbar.redo": "Rehacer",
+  "toolbar.play": "Ejecutar",
+  "toolbar.stop": "Detener",
+  "toolbar.restart": "Reiniciar",
+  "scene.showGrid": "Mostrar Cuadrícula",
+  "settings.title": "Configuración del Editor",
+  "settings.theme": "Tema",
+  "settings.theme.light": "Claro",
+  "settings.theme.night": "Noche",
+  "settings.locale": "Idioma"
+}

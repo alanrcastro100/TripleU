@@ -1,0 +1,192 @@
+import {
+  CaretRightOutlined,
+  PauseOutlined,
+  ReloadOutlined,
+  StepForwardOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
+import { WebAudioBackend } from "@tripleu/audio-webaudio";
+import { AssetRenderManager } from "@tripleu/renderer-pixi";
+import type { ProjectManifest, SceneDocument, ScriptConstructor } from "@tripleu/runtime";
+import { Alert, Button, Space, Typography } from "antd";
+import { useEffect, useRef, useState } from "react";
+import { PlaySession, type PlayConsoleEntry } from "../core/PlaySession.js";
+import type { EditorI18n } from "../i18n/i18n.js";
+
+const { Text } = Typography;
+
+export interface PlayInEditorPanelProps {
+  readonly i18n: EditorI18n;
+  readonly manifest: ProjectManifest;
+  readonly scenes: Readonly<Record<string, SceneDocument>>;
+  readonly entrySceneId: string;
+  readonly scripts: Readonly<Record<string, ScriptConstructor>>;
+  readonly scriptsStale: boolean;
+  readonly onStop: () => void;
+  readonly onRestart: () => void;
+}
+
+export function PlayInEditorPanel({
+  i18n,
+  manifest,
+  scenes,
+  entrySceneId,
+  scripts,
+  scriptsStale,
+  onStop,
+  onRestart,
+}: PlayInEditorPanelProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const sessionRef = useRef<PlaySession | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [consoleLines, setConsoleLines] = useState<readonly PlayConsoleEntry[]>([]);
+
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el) return;
+    let rafId = 0;
+    let disposed = false;
+
+    const renderer = new AssetRenderManager({
+      container: el,
+      viewport: manifest.settings.viewport,
+      backgroundColor: 0x0d1117,
+    });
+    const audioBackend = new WebAudioBackend({
+      buses: manifest.settings.audio?.buses,
+    });
+
+    const session = new PlaySession({
+      manifest,
+      scenes,
+      entrySceneId,
+      scripts,
+      audioBackend,
+      onSnapshot: (prev, curr, alpha) => {
+        try {
+          renderer.render(prev, curr, alpha);
+        } catch {
+          // Ignore missing textures during play preview
+        }
+      },
+      onConsole: (entry) => {
+        setConsoleLines((prev) => [...prev.slice(-199), entry]);
+      },
+      onError: () => {
+        setPaused(true);
+      },
+    });
+    sessionRef.current = session;
+
+    const onKeyDown = (e: KeyboardEvent) => session.engine.input.pushKeyDown(e.code);
+    const onKeyUp = (e: KeyboardEvent) => session.engine.input.pushKeyUp(e.code);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+
+    void renderer.init().then(() => {
+      if (disposed) {
+        renderer.dispose();
+        return;
+      }
+      session.stepSingleTick();
+
+      let last = performance.now();
+      const tickLoop = (now: number) => {
+        if (disposed) return;
+        const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
+        last = now;
+        session.advanceFrame(dt);
+        rafId = requestAnimationFrame(tickLoop);
+      };
+      rafId = requestAnimationFrame(tickLoop);
+    });
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      session.dispose();
+      renderer.dispose();
+      sessionRef.current = null;
+    };
+  }, [manifest, scenes, entrySceneId, scripts]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      {scriptsStale ? (
+        <Alert
+          type="warning"
+          banner
+          message={i18n.t("play.scriptsUpdatedBanner")}
+          action={
+            <Button size="small" type="primary" icon={<ReloadOutlined />} onClick={onRestart}>
+              {i18n.t("toolbar.restart")}
+            </Button>
+          }
+        />
+      ) : null}
+
+      <Space
+        style={{
+          padding: "6px 12px",
+          borderBottom: "1px solid rgba(148,163,184,0.2)",
+        }}
+      >
+        <Button size="small" danger icon={<StopOutlined />} onClick={onStop}>
+          {i18n.t("toolbar.stop")}
+        </Button>
+        <Button size="small" icon={<ReloadOutlined />} onClick={onRestart}>
+          {i18n.t("toolbar.restart")}
+        </Button>
+        <Button
+          size="small"
+          icon={paused ? <CaretRightOutlined /> : <PauseOutlined />}
+          onClick={() => {
+            if (!sessionRef.current) return;
+            if (paused) {
+              sessionRef.current.resume();
+              setPaused(false);
+            } else {
+              sessionRef.current.pause();
+              setPaused(true);
+            }
+          }}
+        >
+          {paused ? i18n.t("toolbar.resume") : i18n.t("toolbar.pause")}
+        </Button>
+        <Button
+          size="small"
+          icon={<StepForwardOutlined />}
+          onClick={() => {
+            sessionRef.current?.pause();
+            setPaused(true);
+            sessionRef.current?.stepSingleTick();
+          }}
+        >
+          {i18n.t("toolbar.step")}
+        </Button>
+      </Space>
+
+      <div ref={mountRef} style={{ flex: 1, position: "relative", overflow: "hidden" }} />
+
+      <div
+        style={{
+          height: 140,
+          overflow: "auto",
+          padding: "8px 12px",
+          borderTop: "1px solid rgba(148,163,184,0.2)",
+          fontFamily: "monospace",
+          fontSize: 12,
+        }}
+      >
+        <Text strong>{i18n.t("play.console")}</Text>
+        {consoleLines.map((line, i) => (
+          <div key={i} style={{ color: line.level === "error" ? "#f87171" : undefined }}>
+            [t={line.tick}] {line.message}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,549 @@
+import {
+  AppstoreOutlined,
+  CodeOutlined,
+  FolderOutlined,
+  PlayCircleOutlined,
+  RedoOutlined,
+  SaveOutlined,
+  SettingOutlined,
+  SlidersOutlined,
+  UndoOutlined,
+} from "@ant-design/icons";
+import type {
+  ScriptConstructor,
+  SerializedNode,
+  SerializedNodeType,
+} from "@tripleu/runtime";
+import { Button, ConfigProvider, Layout, Menu, Space, Splitter, Typography, message } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FileManagerPanel } from "./components/FileManagerPanel.js";
+import { HierarchyPanel } from "./components/HierarchyPanel.js";
+import { InspectorPanel } from "./components/InspectorPanel.js";
+import { PlayInEditorPanel } from "./components/PlayInEditorPanel.js";
+import { ProjectDetailsPanel } from "./components/ProjectDetailsPanel.js";
+import { SceneViewport } from "./components/SceneViewport.js";
+import { ScriptsPanel } from "./components/ScriptsPanel.js";
+import { SettingsModal } from "./components/SettingsModal.js";
+import { WelcomeScreen } from "./components/WelcomeScreen.js";
+import { AssetManagerService } from "./core/AssetManagerService.js";
+import { projectSceneToSnapshot } from "./core/DocumentSnapshotProjector.js";
+import type { EditorDocument, EditorDocumentState } from "./core/EditorDocument.js";
+import {
+  DEFAULT_EDITOR_SETTINGS,
+  addRecentProject,
+  parseEditorSettings,
+  type EditorSettings,
+} from "./core/EditorSettings.js";
+import { MemoryProjectFs, joinPath, type ProjectFs } from "./core/ProjectFs.js";
+import { ProjectPersistence } from "./core/ProjectPersistence.js";
+import type { ScriptDiagnostic } from "./core/ScriptCompiler.js";
+import { ScriptManagerService } from "./core/ScriptManagerService.js";
+import {
+  createAddNodeCommand,
+  createAttachScriptCommand,
+  createDeleteNodeCommand,
+  createDetachScriptCommand,
+  createReparentNodeCommand,
+  createUpdateManifestCommand,
+  createUpdateNodeCommand,
+  createUpdateTransformCommand,
+  findSerializedNode,
+} from "./core/scene-commands.js";
+import enBundle from "./i18n/editor-translations/en.json";
+import esBundle from "./i18n/editor-translations/es.json";
+import { EditorI18n } from "./i18n/i18n.js";
+import {
+  TauriProjectFs,
+  isTauriEnvironment,
+  openInExternalEditor,
+} from "./tauri/TauriBridge.js";
+import { HEADING_FONT_FAMILY, getAntdTheme } from "./theme/themes.js";
+
+const { Header, Content } = Layout;
+const { Text } = Typography;
+
+type ActiveTab = "scene" | "files" | "scripts" | "project";
+const SETTINGS_STORAGE_KEY = "tripleu.editor.settings.v1";
+
+function loadInitialSettings(): EditorSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_EDITOR_SETTINGS;
+    return parseEditorSettings(JSON.parse(raw));
+  } catch {
+    return DEFAULT_EDITOR_SETTINGS;
+  }
+}
+
+export function App() {
+  const fsRef = useRef<ProjectFs>(
+    isTauriEnvironment() ? new TauriProjectFs() : new MemoryProjectFs(),
+  );
+  const persistence = useMemo(() => new ProjectPersistence(fsRef.current), []);
+
+  const [settings, setSettings] = useState<EditorSettings>(loadInitialSettings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [doc, setDoc] = useState<EditorDocument | null>(null);
+  const [docState, setDocState] = useState<EditorDocumentState | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("scene");
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [playKey, setPlayKey] = useState(0);
+  const [scriptsStale, setScriptsStale] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<readonly ScriptDiagnostic[]>([]);
+  const [compiledScripts] = useState<Readonly<Record<string, ScriptConstructor>>>({});
+  const nodeSeqRef = useRef(1);
+
+  const i18n = useMemo(
+    () => new EditorI18n({ en: enBundle, es: esBundle }, settings.locale),
+    [settings.locale],
+  );
+
+  const assetService = useMemo(
+    () => (doc ? new AssetManagerService(fsRef.current, doc) : null),
+    [doc],
+  );
+  const scriptService = useMemo(
+    () =>
+      doc
+        ? new ScriptManagerService(fsRef.current, doc, {
+            async compile() {
+              return { ok: true, bundleCode: "", diagnostics: [], buildId: 1 };
+            },
+          })
+        : null,
+    [doc],
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [settings]);
+
+  useEffect(() => {
+    if (!doc) return;
+    setDocState(doc.state);
+    return doc.subscribe((next) => setDocState(next));
+  }, [doc]);
+
+  // Autosave scheduler
+  useEffect(() => {
+    if (!doc) return;
+    const ms = settings.autosaveIntervalSec * 1000;
+    const id = window.setInterval(() => {
+      void persistence.writeAutosaveBackup(doc, settings.backupRetentionCount);
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [doc, persistence, settings.autosaveIntervalSec, settings.backupRetentionCount]);
+
+  // Script rebuild listener -> trigger Play-in-Editor restart banner
+  useEffect(() => {
+    if (!scriptService) return;
+    return scriptService.onBuildComplete((res) => {
+      setDiagnostics(res.diagnostics);
+      if (playing && res.ok) {
+        if (settings.autoRestartOnScriptChange) {
+          setPlayKey((k) => k + 1);
+          setScriptsStale(false);
+        } else {
+          setScriptsStale(true);
+        }
+      }
+    });
+  }, [scriptService, playing, settings.autoRestartOnScriptChange]);
+
+  const handleCreateProject = async (opts: {
+    name: string;
+    projectDir: string;
+    tickRate: number;
+  }) => {
+    try {
+      const created = await persistence.createProject(opts);
+      setDoc(created);
+      setSettings((s) => addRecentProject(s, created.state.manifestPath));
+      setSelectedNodeId(null);
+      setActiveTab("scene");
+    } catch (err) {
+      void message.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleOpenProject = async (manifestPath: string) => {
+    try {
+      const opened = await persistence.openProject(manifestPath);
+      setDoc(opened);
+      setSettings((s) => addRecentProject(s, manifestPath));
+      setSelectedNodeId(null);
+      setActiveTab("scene");
+    } catch (err) {
+      void message.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSave = async () => {
+    if (!doc) return;
+    try {
+      await persistence.saveProject(doc);
+      void message.success(i18n.t("toolbar.saved"));
+    } catch (err) {
+      void message.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleAddNode = (parentId: string, type: SerializedNodeType) => {
+    if (!doc || !docState) return;
+    const id = `${type.toLowerCase()}_${nodeSeqRef.current++}`;
+    const node: SerializedNode = {
+      id,
+      type,
+      name: `${type}_${nodeSeqRef.current - 1}`,
+      ...(type === "EntityText" ? { text: "New Text", mode: "standard" } : {}),
+      ...(type === "CoreSysGrid" || type === "CoreSysGridSeq"
+        ? { cellWidth: 32, cellHeight: 32, cols: 8, rows: 6 }
+        : {}),
+    };
+    doc.execute(createAddNodeCommand(docState.activeSceneId, parentId, node));
+    setSelectedNodeId(id);
+  };
+
+  const activeScene = docState ? docState.scenes[docState.activeSceneId] ?? null : null;
+  const selectedNode =
+    activeScene && selectedNodeId
+      ? findSerializedNode(activeScene.root, selectedNodeId)
+      : null;
+
+  const missingAssetNodeIds = useMemo(() => {
+    if (!docState || !activeScene) return [];
+    return projectSceneToSnapshot({
+      manifest: docState.manifest,
+      scene: activeScene,
+    }).missingAssetNodeIds;
+  }, [docState, activeScene]);
+
+  return (
+    <ConfigProvider theme={getAntdTheme(settings.theme)}>
+      <Layout style={{ height: "100vh", width: "100vw", overflow: "hidden" }}>
+        {!doc || !docState || !activeScene ? (
+          <Content style={{ overflow: "auto" }}>
+            <WelcomeScreen
+              i18n={i18n}
+              recentProjects={settings.recentProjects}
+              onCreateProject={handleCreateProject}
+              onOpenProject={handleOpenProject}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          </Content>
+        ) : (
+          <>
+            <Header
+              style={{
+                height: 52,
+                lineHeight: "52px",
+                padding: "0 16px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 16,
+                borderBottom: "1px solid rgba(148,163,184,0.25)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 16, flex: 1, minWidth: 0 }}>
+                <Text
+                  strong
+                  style={{
+                    fontFamily: HEADING_FONT_FAMILY,
+                    fontSize: 16,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {docState.manifest.name}
+                  {doc.isDirty ? " *" : ""}
+                </Text>
+
+                <Menu
+                  mode="horizontal"
+                  disabledOverflow
+                  selectedKeys={[activeTab]}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    background: "transparent",
+                    borderBottom: "none",
+                    lineHeight: "50px",
+                  }}
+                  onClick={({ key }) => {
+                    setPlaying(false);
+                    setActiveTab(key as ActiveTab);
+                  }}
+                  items={[
+                    {
+                      key: "scene",
+                      icon: <AppstoreOutlined />,
+                      label: i18n.t("nav.sceneEditor"),
+                    },
+                    {
+                      key: "files",
+                      icon: <FolderOutlined />,
+                      label: i18n.t("nav.files"),
+                    },
+                    {
+                      key: "scripts",
+                      icon: <CodeOutlined />,
+                      label: i18n.t("nav.scripts"),
+                    },
+                    {
+                      key: "project",
+                      icon: <SlidersOutlined />,
+                      label: i18n.t("nav.projectDetails"),
+                    },
+                  ]}
+                />
+              </div>
+
+              <Space>
+                <Button
+                  icon={<SaveOutlined />}
+                  disabled={!doc.isDirty}
+                  onClick={() => void handleSave()}
+                >
+                  {i18n.t("toolbar.save")}
+                </Button>
+                <Button
+                  icon={<UndoOutlined />}
+                  disabled={!doc.canUndo}
+                  onClick={() => doc.undo()}
+                />
+                <Button
+                  icon={<RedoOutlined />}
+                  disabled={!doc.canRedo}
+                  onClick={() => doc.redo()}
+                />
+                <Button
+                  type="primary"
+                  icon={<PlayCircleOutlined />}
+                  onClick={() => {
+                    setScriptsStale(false);
+                    setPlayKey((k) => k + 1);
+                    setPlaying(true);
+                  }}
+                >
+                  {i18n.t("toolbar.play")}
+                </Button>
+                <Button
+                  icon={<SettingOutlined />}
+                  onClick={() => setSettingsOpen(true)}
+                />
+              </Space>
+            </Header>
+
+            <Content style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+                {playing ? (
+                  <PlayInEditorPanel
+                    key={playKey}
+                    i18n={i18n}
+                    manifest={docState.manifest}
+                    scenes={docState.scenes}
+                    entrySceneId={docState.activeSceneId}
+                    scripts={compiledScripts}
+                    scriptsStale={scriptsStale}
+                    onStop={() => setPlaying(false)}
+                    onRestart={() => {
+                      setScriptsStale(false);
+                      setPlayKey((k) => k + 1);
+                    }}
+                  />
+                ) : activeTab === "scene" ? (
+                  <Splitter style={{ height: "100%" }}>
+                    <Splitter.Panel defaultSize={290} min={275} max="40%">
+                      <HierarchyPanel
+                        i18n={i18n}
+                        scene={activeScene}
+                        selectedNodeId={selectedNodeId}
+                        missingAssetNodeIds={missingAssetNodeIds}
+                        onSelectNode={setSelectedNodeId}
+                        onAddNode={handleAddNode}
+                        onDeleteNode={(id) => {
+                          doc.execute(createDeleteNodeCommand(docState.activeSceneId, id));
+                          setSelectedNodeId(null);
+                        }}
+                        onReparentNode={(nodeId, newParentId, idx) => {
+                          try {
+                            doc.execute(
+                              createReparentNodeCommand(
+                                docState.activeSceneId,
+                                nodeId,
+                                newParentId,
+                                idx,
+                              ),
+                            );
+                          } catch (err) {
+                            void message.warning(
+                              err instanceof Error ? err.message : String(err),
+                            );
+                          }
+                        }}
+                      />
+                    </Splitter.Panel>
+                    <Splitter.Panel min={320}>
+                      <SceneViewport
+                        i18n={i18n}
+                        manifest={docState.manifest}
+                        scene={activeScene}
+                        selectedNodeId={selectedNodeId}
+                        onSelectNode={setSelectedNodeId}
+                        onCommitTransform={(nodeId, patch) =>
+                          doc.execute(
+                            createUpdateTransformCommand(docState.activeSceneId, nodeId, patch),
+                          )
+                        }
+                        onDropAsset={(assetId, worldX, worldY) => {
+                          const id = `sprite_${nodeSeqRef.current++}`;
+                          doc.execute(
+                            createAddNodeCommand(docState.activeSceneId, activeScene.root.id, {
+                              id,
+                              type: "EntitySprite",
+                              name: docState.manifest.assets[assetId]?.key ?? id,
+                              assetId,
+                              transform: { x: worldX, y: worldY },
+                            }),
+                          );
+                          setSelectedNodeId(id);
+                        }}
+                      />
+                    </Splitter.Panel>
+                    <Splitter.Panel defaultSize={320} min={240} max="45%">
+                      <InspectorPanel
+                        i18n={i18n}
+                        manifest={docState.manifest}
+                        node={selectedNode}
+                        onUpdateNode={(patch, label) => {
+                          if (selectedNodeId) {
+                            doc.execute(
+                              createUpdateNodeCommand(
+                                docState.activeSceneId,
+                                selectedNodeId,
+                                patch,
+                                label,
+                              ),
+                            );
+                          }
+                        }}
+                        onUpdateTransform={(patch) => {
+                          if (selectedNodeId) {
+                            doc.execute(
+                              createUpdateTransformCommand(
+                                docState.activeSceneId,
+                                selectedNodeId,
+                                patch,
+                              ),
+                            );
+                          }
+                        }}
+                        onAttachScript={(binding) => {
+                          if (selectedNodeId) {
+                            doc.execute(
+                              createAttachScriptCommand(
+                                docState.activeSceneId,
+                                selectedNodeId,
+                                binding,
+                              ),
+                            );
+                          }
+                        }}
+                        onDetachScript={(idx) => {
+                          if (selectedNodeId) {
+                            doc.execute(
+                              createDetachScriptCommand(
+                                docState.activeSceneId,
+                                selectedNodeId,
+                                idx,
+                              ),
+                            );
+                          }
+                        }}
+                      />
+                    </Splitter.Panel>
+                  </Splitter>
+                ) : activeTab === "files" && assetService ? (
+                  <div style={{ overflow: "auto", height: "100%" }}>
+                    <FileManagerPanel
+                      i18n={i18n}
+                      manifest={docState.manifest}
+                      onImportAsset={async (opts) => {
+                        try {
+                          await assetService.importAsset(opts);
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                      onRenameMoveAsset={async (opts) => {
+                        try {
+                          await assetService.renameOrMoveAsset(opts);
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                      onGetReferences={(assetId) => assetService.getReferences(assetId)}
+                      onDeleteAsset={async (assetId, force) => {
+                        await assetService.deleteAsset(assetId, { force });
+                      }}
+                    />
+                  </div>
+                ) : activeTab === "scripts" && scriptService ? (
+                  <div style={{ overflow: "auto", height: "100%" }}>
+                    <ScriptsPanel
+                      i18n={i18n}
+                      manifest={docState.manifest}
+                      diagnostics={diagnostics}
+                      onCreateScript={async (opts) => {
+                        try {
+                          await scriptService.createScript(opts);
+                          await scriptService.rebuildAll();
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                      onOpenExternal={async (relPath) => {
+                        try {
+                          await openInExternalEditor(
+                            joinPath(docState.projectDir, relPath),
+                            settings.externalEditorCommand,
+                          );
+                        } catch (err) {
+                          void message.warning(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                      onRebuild={async () => {
+                        await scriptService.rebuildAll();
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <div style={{ overflow: "auto", height: "100%" }}>
+                    <ProjectDetailsPanel
+                      i18n={i18n}
+                      manifest={docState.manifest}
+                      onUpdateManifest={(next, label) =>
+                        doc.execute(createUpdateManifestCommand(next, label))
+                      }
+                    />
+                  </div>
+                )}
+            </Content>
+          </>
+        )}
+
+        <SettingsModal
+          open={settingsOpen}
+          i18n={i18n}
+          settings={settings}
+          onChange={setSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      </Layout>
+    </ConfigProvider>
+  );
+}
