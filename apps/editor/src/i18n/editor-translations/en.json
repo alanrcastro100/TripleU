@@ -108,5 +108,16 @@
   "object.saveTween": "Save Tween",
   "object.editTween": "Edit",
   "object.cancelEdit": "Cancel",
-  "object.deleteTweenConfirm": "Delete tween \"{id}\"?"
+  "object.deleteTweenConfirm": "Delete tween \"{id}\"?",
+  "object.tab.audio": "Audio",
+  "object.audio.addState": "Add State",
+  "object.audio.saveState": "Save State",
+  "object.audio.deleteStateConfirm": "Delete audio state \"{name}\"?",
+  "object.audio.initialState": "Initial State",
+  "export.webButton": "Export Web",
+  "export.modalTitle": "Web Export Complete (dist/web/)",
+  "export.outputDir": "Output Directory",
+  "export.totalSize": "Total Size",
+  "export.filesWritten": "Files Written",
+  "export.rapierExcluded": "Rapier WASM excluded (tree-shaken)"
 }

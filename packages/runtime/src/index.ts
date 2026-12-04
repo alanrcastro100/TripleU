@@ -24,8 +24,11 @@ export {
   DEFAULT_AUDIO_BUSES,
   UnknownAudioBusError,
   UnknownSoundError,
+  UnknownSoundStateError,
   type AudioManagerOptions,
+  type AudioStateChangedPayload,
   type AudioTrackEndedPayload,
+  type SoundTransitionOptions,
 } from "./audio/AudioManager.js";
 export {
   RecordingAudioBackend,
@@ -101,7 +104,15 @@ export { EntityText, type TextMode, type TextStyleConfig } from "./scene/EntityT
 export { EntityTilingSprite } from "./scene/EntityTilingSprite.js";
 export { HierarchyCycleError, Node, type RenderSpace } from "./scene/Node.js";
 export { Scene } from "./scene/Scene.js";
-export { Sound, SoundBasic, type SoundBasicOptions } from "./scene/Sound.js";
+export {
+  Sound,
+  SoundBasic,
+  SoundComplex,
+  type SoundBasicOptions,
+  type SoundComplexOptions,
+  type SoundComplexStateConfig,
+  type SoundTransitionMode,
+} from "./scene/Sound.js";
 export {
   Transform2D,
   composeLocalMatrix,

@@ -5,12 +5,15 @@ import { EditorDocument } from "./EditorDocument.js";
 import {
   computeSpritesheetCells,
   createDeleteAnimClipCommand,
+  createDeleteSoundStateCommand,
   createDeleteTweenCommand,
   createPreviewState,
   createSetDefaultClipCommand,
   createSetNineSliceCommand,
+  createSetSoundInitialStateCommand,
   createSetSpritesheetCommand,
   createUpsertAnimClipCommand,
+  createUpsertSoundStateCommand,
   createUpsertTweenCommand,
   stepPreviewState,
 } from "./object-editor.js";
@@ -48,6 +51,7 @@ function makeDoc(): EditorDocument {
       type: "Scene",
       children: [
         { id: "hero", type: "EntitySprite", name: "Hero", assetId: TEX_HERO },
+        { id: "bgm", type: "SoundComplex", name: "BossBGM", busId: "music" },
         { id: "logic", type: "CoreSys", name: "Logic" },
       ],
     },
@@ -192,5 +196,32 @@ describe("object-editor core", () => {
     state = stepPreviewState(state, sheet, clip, 0.1);
     expect(state.frameIndex).toBe(1);
     expect(state.playing).toBe(false);
+  });
+
+  it("authors SoundComplex states and initialState with undo/redo", () => {
+    const doc = makeDoc();
+
+    doc.execute(
+      createUpsertSoundStateCommand(SCENE_MAIN, "bgm", "intro", {
+        assetId: "aud-intro",
+        loop: false,
+        onClipEnd: "loop",
+      }),
+    );
+    doc.execute(createSetSoundInitialStateCommand(SCENE_MAIN, "bgm", "intro"));
+
+    const afterAdd = findSerializedNode(doc.state.scenes[SCENE_MAIN]!.root, "bgm");
+    expect(afterAdd?.states?.intro?.onClipEnd).toBe("loop");
+    expect(afterAdd?.initialState).toBe("intro");
+
+    doc.execute(createDeleteSoundStateCommand(SCENE_MAIN, "bgm", "intro"));
+    const afterDel = findSerializedNode(doc.state.scenes[SCENE_MAIN]!.root, "bgm");
+    expect(afterDel?.states).toBeUndefined();
+    expect(afterDel?.initialState).toBeUndefined();
+
+    doc.undo();
+    const afterUndo = findSerializedNode(doc.state.scenes[SCENE_MAIN]!.root, "bgm");
+    expect(afterUndo?.states?.intro?.assetId).toBe("aud-intro");
+    expect(afterUndo?.initialState).toBe("intro");
   });
 });

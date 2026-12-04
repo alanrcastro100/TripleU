@@ -53,6 +53,7 @@ const CREATABLE_TYPES: readonly SerializedNodeType[] = [
   "CoreSysGrid",
   "CoreSysGridSeq",
   "SoundBasic",
+  "SoundComplex",
 ];
 
 const VIRTUAL_KEY_PREFIX = "inst::";

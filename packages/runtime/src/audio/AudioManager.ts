@@ -1,5 +1,6 @@
 import type { EventBus } from "../core/EventBus.js";
 import type { AudioBackend } from "../platform/adapters.js";
+import type { SoundComplex, SoundTransitionMode } from "../scene/Sound.js";
 import type { AudioApi, AudioPlayOptions } from "../scripting/ScriptContext.js";
 import { MissingAssetError } from "../serialization/errors.js";
 import type { AudioBusConfig, ProjectManifest } from "../serialization/serializers.js";
@@ -22,6 +23,30 @@ export class UnknownSoundError extends Error {
     this.name = "UnknownSoundError";
     this.soundId = soundId;
   }
+}
+
+export class UnknownSoundStateError extends Error {
+  readonly soundId: string;
+  readonly stateName: string;
+
+  constructor(soundId: string, stateName: string) {
+    super(`Unknown state "${stateName}" on SoundComplex "${soundId}"`);
+    this.name = "UnknownSoundStateError";
+    this.soundId = soundId;
+    this.stateName = stateName;
+  }
+}
+
+export interface AudioStateChangedPayload {
+  readonly soundId: string;
+  readonly fromState: string | null;
+  readonly toState: string;
+  readonly voiceId: string | null;
+}
+
+export interface SoundTransitionOptions {
+  readonly fadeMs?: number;
+  readonly mode?: SoundTransitionMode;
 }
 
 export interface AudioTrackEndedPayload {
@@ -106,6 +131,13 @@ interface ActiveVoiceRecord {
   readonly busId: string;
 }
 
+interface SoundComplexRuntimeState {
+  readonly sound: SoundComplex;
+  currentState: string | null;
+  activeVoiceId: string | null;
+  pendingTransition: { readonly targetState: string; readonly fadeMs: number } | null;
+}
+
 function assertVolume(volume: number): void {
   if (!Number.isFinite(volume) || volume < 0 || volume > 1) {
     throw new RangeError(
@@ -129,6 +161,8 @@ export class AudioManager implements AudioApi {
   private readonly busesById = new Map<string, BusRuntimeState>();
   private readonly busIdByName = new Map<string, string>();
   private readonly voices = new Map<string, ActiveVoiceRecord>();
+  private readonly complexSounds = new Map<string, SoundComplexRuntimeState>();
+  private readonly complexByVoiceId = new Map<string, string>();
   private readonly unsubVoiceEnded: () => void;
   private readonly defaultBusId: string;
   private nextVoiceId = 1;
@@ -260,9 +294,66 @@ export class AudioManager implements AudioApi {
     }
   }
 
-  transition(soundId: string, _state: string, _opts?: { fadeMs?: number }): void {
-    // SoundComplex declarative state machine is scheduled for v0.6.
-    throw new UnknownSoundError(soundId);
+  registerSoundComplex(sound: SoundComplex): void {
+    this.unregisterSoundComplex(sound.id, 0);
+    this.complexSounds.set(sound.id, {
+      sound,
+      currentState: null,
+      activeVoiceId: null,
+      pendingTransition: null,
+    });
+  }
+
+  unregisterSoundComplex(soundId: string, fadeOutMs = 0): void {
+    const entry = this.complexSounds.get(soundId);
+    if (!entry) return;
+    if (entry.activeVoiceId !== null) {
+      const vid = entry.activeVoiceId;
+      this.complexByVoiceId.delete(vid);
+      entry.activeVoiceId = null;
+      this.stop(vid, fadeOutMs);
+    }
+    entry.pendingTransition = null;
+    this.complexSounds.delete(soundId);
+  }
+
+  startSoundComplex(soundId: string, stateName?: string): string | null {
+    const entry = this.complexSounds.get(soundId);
+    if (!entry) {
+      throw new UnknownSoundError(soundId);
+    }
+    const target = stateName ?? entry.sound.initialState;
+    if (!target) {
+      return null;
+    }
+    this.applyImmediateTransition(entry, target, entry.sound.states[target]?.fadeMs ?? 0);
+    return entry.activeVoiceId;
+  }
+
+  getSoundComplexState(soundId: string): string | null {
+    return this.complexSounds.get(soundId)?.currentState ?? null;
+  }
+
+  transition(soundId: string, state: string, opts?: SoundTransitionOptions): void {
+    const entry = this.complexSounds.get(soundId);
+    if (!entry) {
+      throw new UnknownSoundError(soundId);
+    }
+    const stateCfg = entry.sound.states[state];
+    if (!stateCfg) {
+      throw new UnknownSoundStateError(soundId, state);
+    }
+
+    const fadeMs = opts?.fadeMs ?? stateCfg.fadeMs ?? 0;
+    assertFadeMs(fadeMs);
+    const mode: SoundTransitionMode = opts?.mode ?? stateCfg.transitionMode ?? "immediate";
+
+    if (mode === "onClipEnd" && entry.activeVoiceId !== null) {
+      entry.pendingTransition = { targetState: state, fadeMs };
+      return;
+    }
+
+    this.applyImmediateTransition(entry, state, fadeMs);
   }
 
   setBusVolume(busIdOrName: string, volume: number): void {
@@ -284,8 +375,55 @@ export class AudioManager implements AudioApi {
     if (this.disposed) return;
     this.disposed = true;
     this.unsubVoiceEnded();
+    this.complexSounds.clear();
+    this.complexByVoiceId.clear();
     this.stopAll(0);
     this.backend.dispose();
+  }
+
+  private applyImmediateTransition(
+    entry: SoundComplexRuntimeState,
+    targetState: string,
+    fadeMs: number,
+  ): void {
+    const stateCfg = entry.sound.states[targetState];
+    if (!stateCfg) {
+      throw new UnknownSoundStateError(entry.sound.id, targetState);
+    }
+
+    entry.pendingTransition = null;
+    if (entry.activeVoiceId !== null) {
+      const prevVoice = entry.activeVoiceId;
+      this.complexByVoiceId.delete(prevVoice);
+      entry.activeVoiceId = null;
+      this.stop(prevVoice, fadeMs);
+    }
+
+    const rawVol = entry.sound.volume * (stateCfg.volume ?? 1);
+    const effectiveVolume = rawVol < 0 ? 0 : rawVol > 1 ? 1 : rawVol;
+    const voiceId = this.play(stateCfg.assetId, {
+      bus: entry.sound.busId,
+      volume: effectiveVolume,
+      loop: stateCfg.loop ?? false,
+      ...(fadeMs > 0 ? { fadeInMs: fadeMs } : {}),
+    });
+
+    const prevState = entry.currentState;
+    entry.currentState = targetState;
+    entry.activeVoiceId = voiceId;
+    if (voiceId !== null) {
+      this.complexByVoiceId.set(voiceId, entry.sound.id);
+    }
+
+    if (this.events) {
+      const payload: AudioStateChangedPayload = {
+        soundId: entry.sound.id,
+        fromState: prevState,
+        toState: targetState,
+        voiceId,
+      };
+      this.events.emit("audio:stateChanged", payload);
+    }
   }
 
   private handleVoiceEnded(voiceId: string): void {
@@ -299,6 +437,28 @@ export class AudioManager implements AudioApi {
         busId: record.busId,
       };
       this.events.emit("audio:trackEnded", payload);
+    }
+
+    const soundId = this.complexByVoiceId.get(voiceId);
+    if (soundId !== undefined) {
+      this.complexByVoiceId.delete(voiceId);
+      const entry = this.complexSounds.get(soundId);
+      if (!entry) return;
+      if (entry.activeVoiceId === voiceId) {
+        entry.activeVoiceId = null;
+      }
+
+      if (entry.pendingTransition !== null) {
+        const pending = entry.pendingTransition;
+        entry.pendingTransition = null;
+        this.applyImmediateTransition(entry, pending.targetState, pending.fadeMs);
+      } else if (entry.currentState !== null) {
+        const nextState = entry.sound.states[entry.currentState]?.onClipEnd;
+        if (nextState !== undefined && entry.sound.states[nextState]) {
+          const nextFade = entry.sound.states[nextState]!.fadeMs ?? 0;
+          this.applyImmediateTransition(entry, nextState, nextFade);
+        }
+      }
     }
   }
 

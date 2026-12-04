@@ -14,7 +14,11 @@ import { EntityText, type TextMode, type TextStyleConfig } from "../scene/Entity
 import { EntityTilingSprite } from "../scene/EntityTilingSprite.js";
 import { Node, type RenderSpace } from "../scene/Node.js";
 import { Scene } from "../scene/Scene.js";
-import { SoundBasic } from "../scene/Sound.js";
+import {
+  SoundBasic,
+  SoundComplex,
+  type SoundComplexStateConfig,
+} from "../scene/Sound.js";
 import type { Transform2DData } from "../scene/Transform2D.js";
 import type { JsonValue } from "../scripting/Script.js";
 import type { ScriptHost } from "../scripting/ScriptHost.js";
@@ -131,6 +135,8 @@ export interface SerializedNode {
   readonly volume?: number;
   readonly loop?: boolean;
   readonly autoplay?: boolean;
+  readonly initialState?: string;
+  readonly states?: Readonly<Record<string, SoundComplexStateConfig>>;
   readonly scripts?: readonly SerializedScriptBinding[];
   readonly instanceOf?: string;
   readonly overrides?: Readonly<Record<string, Partial<SerializedNode>>>;
@@ -428,6 +434,38 @@ function validateSerializedNode(raw: unknown, path: string): SerializedNode {
       }
     }
   }
+  if (type === "SoundComplex" && raw.states !== undefined) {
+    if (!isRecord(raw.states)) {
+      throw new SchemaValidationError(`${path}.states`, "expected object");
+    }
+    for (const [stateName, cfg] of Object.entries(raw.states)) {
+      const sp = `${path}.states["${stateName}"]`;
+      if (!isRecord(cfg)) {
+        throw new SchemaValidationError(sp, "expected state config object");
+      }
+      expectString(cfg.assetId, `${sp}.assetId`);
+      if (cfg.volume !== undefined) {
+        const vol = expectFiniteNumber(cfg.volume, `${sp}.volume`);
+        if (vol < 0 || vol > 1) {
+          throw new SchemaValidationError(`${sp}.volume`, "must be in [0, 1]");
+        }
+      }
+      if (cfg.fadeMs !== undefined) {
+        const fade = expectFiniteNumber(cfg.fadeMs, `${sp}.fadeMs`);
+        if (fade < 0) {
+          throw new SchemaValidationError(`${sp}.fadeMs`, "must be >= 0");
+        }
+      }
+      if (cfg.transitionMode !== undefined) {
+        if (cfg.transitionMode !== "immediate" && cfg.transitionMode !== "onClipEnd") {
+          throw new SchemaValidationError(
+            `${sp}.transitionMode`,
+            `invalid transitionMode "${String(cfg.transitionMode)}"`,
+          );
+        }
+      }
+    }
+  }
   if (raw.spritesheet !== undefined) {
     if (!isRecord(raw.spritesheet)) {
       throw new SchemaValidationError(`${path}.spritesheet`, "expected object");
@@ -669,6 +707,20 @@ function instantiateNode(data: SerializedNode, ctx: SceneBuildContext): Node {
         ...(data.volume !== undefined ? { volume: data.volume } : {}),
         ...(data.loop !== undefined ? { loop: data.loop } : {}),
         ...(data.autoplay !== undefined ? { autoplay: data.autoplay } : {}),
+      });
+      break;
+    }
+    case "SoundComplex": {
+      const states = data.states ?? {};
+      for (const cfg of Object.values(states)) {
+        assertAssetExists(ctx.manifest, cfg.assetId, ["audio"], data.id);
+      }
+      node = new SoundComplex(data.id, data.name, {
+        ...(data.busId !== undefined ? { busId: data.busId } : {}),
+        ...(data.volume !== undefined ? { volume: data.volume } : {}),
+        ...(data.autoplay !== undefined ? { autoplay: data.autoplay } : {}),
+        ...(data.initialState !== undefined ? { initialState: data.initialState } : {}),
+        states,
       });
       break;
     }

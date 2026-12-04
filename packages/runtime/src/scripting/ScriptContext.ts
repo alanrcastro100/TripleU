@@ -4,6 +4,7 @@ import type { InputApi } from "../input/InputManager.js";
 import type { Entity } from "../scene/Entity.js";
 import type { Node } from "../scene/Node.js";
 import type { Scene } from "../scene/Scene.js";
+import type { SoundTransitionMode } from "../scene/Sound.js";
 import type { SerializedNode } from "../serialization/serializers.js";
 
 export interface EventApi {
@@ -29,7 +30,11 @@ export interface AudioPlayOptions {
 export interface AudioApi {
   play(assetId: string, opts?: AudioPlayOptions): string | null;
   stop(voiceId: string, fadeOutMs?: number): void;
-  transition(soundId: string, state: string, opts?: { fadeMs?: number }): void;
+  transition(
+    soundId: string,
+    state: string,
+    opts?: { fadeMs?: number; mode?: SoundTransitionMode },
+  ): void;
   setBusVolume(busIdOrName: string, volume: number): void;
   setBusMute(busIdOrName: string, mute: boolean): void;
 }

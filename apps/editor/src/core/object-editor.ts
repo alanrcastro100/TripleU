@@ -4,6 +4,7 @@ import {
   type NineSliceConfig,
   type SceneDocument,
   type SerializedNode,
+  type SoundComplexStateConfig,
   type SpriteAnimClip,
   type SpritesheetConfig,
   type TweenConfig,
@@ -426,6 +427,112 @@ export function createDeleteTweenCommand(
         const remaining = (n.tweens ?? []).filter((t) => t.id !== tweenId);
         const { tweens: _oldTweens, ...rest } = n;
         return remaining.length > 0 ? { ...rest, tweens: remaining } : rest;
+      });
+      return replaceScene(state, sceneId, { ...scene, root: nextRoot });
+    },
+    revert(state) {
+      return prevScene ? replaceScene(state, sceneId, prevScene) : state;
+    },
+  };
+}
+
+const SOUND_COMPLEX_ONLY = new Set<string>(["SoundComplex"]);
+
+export function createUpsertSoundStateCommand(
+  sceneId: string,
+  nodeId: string,
+  stateName: string,
+  config: SoundComplexStateConfig,
+): EditorCommand {
+  if (!stateName || stateName.length === 0) {
+    throw new RangeError("SoundComplex state name must be non-empty");
+  }
+  if (!config.assetId || config.assetId.length === 0) {
+    throw new RangeError(`SoundComplex state "${stateName}" requires an audio assetId`);
+  }
+  if (
+    config.volume !== undefined &&
+    (!Number.isFinite(config.volume) || config.volume < 0 || config.volume > 1)
+  ) {
+    throw new RangeError(`SoundComplex state "${stateName}" volume must be in [0, 1]`);
+  }
+  if (config.fadeMs !== undefined && (!Number.isFinite(config.fadeMs) || config.fadeMs < 0)) {
+    throw new RangeError(`SoundComplex state "${stateName}" fadeMs must be >= 0`);
+  }
+  let prevScene: SceneDocument | null = null;
+  return {
+    label: `Save audio state "${stateName}" on "${nodeId}"`,
+    apply(state) {
+      const scene = getSceneOrThrow(state, sceneId);
+      assertNodeType(scene, nodeId, SOUND_COMPLEX_ONLY);
+      prevScene = scene;
+      const nextRoot = mapTree(scene.root, (n) => {
+        if (n.id !== nodeId) return n;
+        const nextStates: Record<string, SoundComplexStateConfig> = {
+          ...(n.states ?? {}),
+          [stateName]: { ...config },
+        };
+        return { ...n, states: nextStates };
+      });
+      return replaceScene(state, sceneId, { ...scene, root: nextRoot });
+    },
+    revert(state) {
+      return prevScene ? replaceScene(state, sceneId, prevScene) : state;
+    },
+  };
+}
+
+export function createDeleteSoundStateCommand(
+  sceneId: string,
+  nodeId: string,
+  stateName: string,
+): EditorCommand {
+  let prevScene: SceneDocument | null = null;
+  return {
+    label: `Delete audio state "${stateName}" on "${nodeId}"`,
+    apply(state) {
+      const scene = getSceneOrThrow(state, sceneId);
+      assertNodeType(scene, nodeId, SOUND_COMPLEX_ONLY);
+      prevScene = scene;
+      const nextRoot = mapTree(scene.root, (n) => {
+        if (n.id !== nodeId) return n;
+        const nextStates: Record<string, SoundComplexStateConfig> = { ...(n.states ?? {}) };
+        delete nextStates[stateName];
+        const { states: _oldStates, initialState, ...rest } = n;
+        const nextInitial = initialState === stateName ? undefined : initialState;
+        return {
+          ...rest,
+          ...(Object.keys(nextStates).length > 0 ? { states: nextStates } : {}),
+          ...(nextInitial !== undefined ? { initialState: nextInitial } : {}),
+        };
+      });
+      return replaceScene(state, sceneId, { ...scene, root: nextRoot });
+    },
+    revert(state) {
+      return prevScene ? replaceScene(state, sceneId, prevScene) : state;
+    },
+  };
+}
+
+export function createSetSoundInitialStateCommand(
+  sceneId: string,
+  nodeId: string,
+  stateName: string | null,
+): EditorCommand {
+  let prevScene: SceneDocument | null = null;
+  return {
+    label: stateName ? `Set initial audio state "${stateName}"` : `Clear initial audio state`,
+    apply(state) {
+      const scene = getSceneOrThrow(state, sceneId);
+      assertNodeType(scene, nodeId, SOUND_COMPLEX_ONLY);
+      prevScene = scene;
+      const nextRoot = mapTree(scene.root, (n) => {
+        if (n.id !== nodeId) return n;
+        if (stateName === null) {
+          const { initialState: _removed, ...rest } = n;
+          return rest;
+        }
+        return { ...n, initialState: stateName };
       });
       return replaceScene(state, sceneId, { ...scene, root: nextRoot });
     },

@@ -1,6 +1,7 @@
 import {
   AppstoreOutlined,
   CodeOutlined,
+  ExportOutlined,
   FolderOutlined,
   PictureOutlined,
   PlayCircleOutlined,
@@ -16,13 +17,17 @@ import type {
   SerializedNodeType,
 } from "@tripleu/runtime";
 import {
+  Alert,
   Button,
   ConfigProvider,
   Layout,
+  List,
   Menu,
+  Modal,
   Select,
   Space,
   Splitter,
+  Tag,
   Typography,
   message,
   notification,
@@ -54,13 +59,17 @@ import { ScriptManagerService } from "./core/ScriptManagerService.js";
 import { generateAssetsGenTs } from "./core/assets-gen.js";
 import {
   createDeleteAnimClipCommand,
+  createDeleteSoundStateCommand,
   createDeleteTweenCommand,
   createSetDefaultClipCommand,
   createSetNineSliceCommand,
+  createSetSoundInitialStateCommand,
   createSetSpritesheetCommand,
   createUpsertAnimClipCommand,
+  createUpsertSoundStateCommand,
   createUpsertTweenCommand,
 } from "./core/object-editor.js";
+import { exportWebBundle, type WebExportResult } from "./core/WebExportPipeline.js";
 import {
   createAddNodeCommand,
   createAttachScriptCommand,
@@ -126,6 +135,7 @@ export function App() {
   const [scriptsStale, setScriptsStale] = useState(false);
   const [diagnostics, setDiagnostics] = useState<readonly ScriptDiagnostic[]>([]);
   const [compiledScripts] = useState<Readonly<Record<string, ScriptConstructor>>>({});
+  const [exportResult, setExportResult] = useState<WebExportResult | null>(null);
   const nodeSeqRef = useRef(1);
 
   const i18n = useMemo(
@@ -222,6 +232,21 @@ export function App() {
     try {
       await persistence.saveProject(doc);
       void message.success(i18n.t("toolbar.saved"));
+    } catch (err) {
+      void message.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportWeb = async () => {
+    if (!doc || !docState) return;
+    try {
+      const result = await exportWebBundle({
+        fs: fsRef.current,
+        projectDir: docState.projectDir,
+        manifest: docState.manifest,
+        scenes: docState.scenes,
+      });
+      setExportResult(result);
     } catch (err) {
       void message.error(err instanceof Error ? err.message : String(err));
     }
@@ -476,6 +501,12 @@ export function App() {
                   disabled={!doc.canRedo}
                   onClick={() => doc.redo()}
                 />
+                <Button
+                  icon={<ExportOutlined />}
+                  onClick={() => void handleExportWeb()}
+                >
+                  {i18n.t("export.webButton")}
+                </Button>
                 <Button
                   type="primary"
                   icon={<PlayCircleOutlined />}
@@ -745,6 +776,30 @@ export function App() {
                     onDeleteTween={(nodeId, twId) =>
                       doc.execute(createDeleteTweenCommand(docState.activeSceneId, nodeId, twId))
                     }
+                    onUpsertSoundState={(nodeId, stateName, cfg) =>
+                      doc.execute(
+                        createUpsertSoundStateCommand(
+                          docState.activeSceneId,
+                          nodeId,
+                          stateName,
+                          cfg,
+                        ),
+                      )
+                    }
+                    onDeleteSoundState={(nodeId, stateName) =>
+                      doc.execute(
+                        createDeleteSoundStateCommand(docState.activeSceneId, nodeId, stateName),
+                      )
+                    }
+                    onSetSoundInitialState={(nodeId, stateName) =>
+                      doc.execute(
+                        createSetSoundInitialStateCommand(
+                          docState.activeSceneId,
+                          nodeId,
+                          stateName,
+                        ),
+                      )
+                    }
                   />
                 ) : activeTab === "files" && assetService ? (
                   <div style={{ overflow: "auto", height: "100%" }}>
@@ -825,6 +880,54 @@ export function App() {
           onChange={setSettings}
           onClose={() => setSettingsOpen(false)}
         />
+
+        <Modal
+          open={exportResult !== null}
+          title={i18n.t("export.modalTitle")}
+          footer={[
+            <Button key="ok" type="primary" onClick={() => setExportResult(null)}>
+              OK
+            </Button>,
+          ]}
+          onCancel={() => setExportResult(null)}
+        >
+          {exportResult ? (
+            <Space direction="vertical" size={10} style={{ width: "100%" }}>
+              <Text>
+                <strong>{i18n.t("export.outputDir")}:</strong> <Text code>{exportResult.outDir}</Text>
+              </Text>
+              <Space>
+                <Tag color="blue">
+                  {i18n.t("export.totalSize")}: {(exportResult.totalBytes / 1024).toFixed(2)} KB
+                </Tag>
+                <Tag color="green">
+                  {i18n.t("export.filesWritten")}: {exportResult.files.length}
+                </Tag>
+                {exportResult.rapierExcluded ? (
+                  <Tag color="purple">{i18n.t("export.rapierExcluded")}</Tag>
+                ) : null}
+              </Space>
+              {exportResult.warnings.length > 0 ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message={exportResult.warnings.join(" | ")}
+                />
+              ) : null}
+              <List
+                size="small"
+                bordered
+                dataSource={[...exportResult.files]}
+                renderItem={(f) => (
+                  <List.Item>
+                    <Text code>{f.relativePath}</Text>
+                    <Text type="secondary">{(f.bytes / 1024).toFixed(2)} KB</Text>
+                  </List.Item>
+                )}
+              />
+            </Space>
+          ) : null}
+        </Modal>
       </Layout>
     </ConfigProvider>
   );

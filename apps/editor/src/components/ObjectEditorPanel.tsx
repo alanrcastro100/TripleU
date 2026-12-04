@@ -12,6 +12,7 @@ import {
   StepForwardOutlined,
 } from "@ant-design/icons";
 import {
+  DEFAULT_AUDIO_BUSES,
   evaluateEasing,
   type AnimPlaybackMode,
   type EasingName,
@@ -19,6 +20,8 @@ import {
   type ProjectManifest,
   type SceneDocument,
   type SerializedNode,
+  type SoundComplexStateConfig,
+  type SoundTransitionMode,
   type SpriteAnimClip,
   type SpritesheetConfig,
   type TweenConfig,
@@ -67,6 +70,13 @@ export interface ObjectEditorPanelProps {
   readonly onSetNineSlice: (nodeId: string, nineSlice: NineSliceConfig | null) => void;
   readonly onUpsertTween: (nodeId: string, tween: TweenConfig) => void;
   readonly onDeleteTween: (nodeId: string, tweenId: string) => void;
+  readonly onUpsertSoundState?: (
+    nodeId: string,
+    stateName: string,
+    config: SoundComplexStateConfig,
+  ) => void;
+  readonly onDeleteSoundState?: (nodeId: string, stateName: string) => void;
+  readonly onSetSoundInitialState?: (nodeId: string, stateName: string | null) => void;
 }
 
 const EDITABLE_ENTITY_TYPES = new Set([
@@ -75,6 +85,8 @@ const EDITABLE_ENTITY_TYPES = new Set([
   "EntityTilingSprite",
   "EntityText",
   "Camera",
+  "SoundBasic",
+  "SoundComplex",
 ]);
 
 type TransformCategory =
@@ -218,6 +230,9 @@ export function ObjectEditorPanel({
   onSetNineSlice,
   onUpsertTween,
   onDeleteTween,
+  onUpsertSoundState,
+  onDeleteSoundState,
+  onSetSoundInitialState,
 }: ObjectEditorPanelProps) {
   const editableNodes = useMemo(() => collectEditableNodes(scene.root), [scene]);
   const activeNode = useMemo(() => {
@@ -232,6 +247,16 @@ export function ObjectEditorPanel({
   const [previewRunning, setPreviewRunning] = useState(false);
   const [previewState, setPreviewState] = useState<PreviewPlaybackState | null>(null);
   const [editingTweenId, setEditingTweenId] = useState<string | null>(null);
+  const [editingSoundState, setEditingSoundState] = useState<string | null>(null);
+
+  const [soundStateForm] = Form.useForm<{
+    stateName: string;
+    assetId: string;
+    loop: boolean;
+    onClipEnd?: string;
+    transitionMode: SoundTransitionMode;
+    fadeMs: number;
+  }>();
 
   const [clipForm] = Form.useForm<{
     name: string;
@@ -270,6 +295,7 @@ export function ObjectEditorPanel({
 
   useEffect(() => {
     setEditingTweenId(null);
+    setEditingSoundState(null);
     if (activeNode?.spritesheet && activeClip) {
       setPreviewState(createPreviewState(activeNode.spritesheet, activeClip));
     } else {
@@ -300,6 +326,14 @@ export function ObjectEditorPanel({
   const fontOptions = Object.entries(manifest.assets)
     .filter(([, a]) => a.type === "font" || a.type === "bitmapFont")
     .map(([id, a]) => ({ value: id, label: `${a.key} (${a.type})` }));
+  const audioAssetOptions = Object.entries(manifest.assets)
+    .filter(([, a]) => a.type === "audio")
+    .map(([id, a]) => ({ value: id, label: `${a.key} (${a.path})` }));
+  const busOptions = (manifest.settings.audio?.buses ?? DEFAULT_AUDIO_BUSES).map((b) => ({
+    value: b.name,
+    label: `${b.name} (${b.id})`,
+  }));
+  const isSoundNode = activeNode?.type === "SoundBasic" || activeNode?.type === "SoundComplex";
 
   return (
     <div style={{ padding: 16, height: "100%", overflow: "auto" }}>
@@ -836,9 +870,288 @@ export function ObjectEditorPanel({
                   },
                 ]
               : []),
-            {
-              key: "tweens",
-              label: i18n.t("object.tab.tweens"),
+            ...(isSoundNode
+              ? [
+                  {
+                    key: "audio",
+                    label: i18n.t("object.tab.audio"),
+                    children:
+                      activeNode.type === "SoundBasic" ? (
+                        <Card size="small">
+                          <Form layout="vertical" size="small">
+                            <Space wrap>
+                              <Form.Item label="Bus">
+                                <Select
+                                  style={{ width: 160 }}
+                                  value={activeNode.busId ?? "sfx"}
+                                  options={busOptions}
+                                  onChange={(busId) =>
+                                    onUpdateNode(activeNode.id, { busId }, "Set audio bus")
+                                  }
+                                />
+                              </Form.Item>
+                              <Form.Item label="Audio Asset">
+                                <Select
+                                  allowClear
+                                  style={{ width: 240 }}
+                                  value={activeNode.assetId}
+                                  options={audioAssetOptions}
+                                  onChange={(assetId) =>
+                                    onUpdateNode(
+                                      activeNode.id,
+                                      { assetId: assetId ?? "" },
+                                      "Set audio asset",
+                                    )
+                                  }
+                                />
+                              </Form.Item>
+                              <Form.Item label="Volume">
+                                <InputNumber
+                                  min={0}
+                                  max={1}
+                                  step={0.1}
+                                  value={activeNode.volume ?? 1}
+                                  onChange={(v) => {
+                                    if (typeof v === "number") {
+                                      onUpdateNode(activeNode.id, { volume: v }, "Set volume");
+                                    }
+                                  }}
+                                />
+                              </Form.Item>
+                              <Form.Item label="Loop">
+                                <Switch
+                                  checked={Boolean(activeNode.loop)}
+                                  onChange={(loop) =>
+                                    onUpdateNode(activeNode.id, { loop }, "Toggle loop")
+                                  }
+                                />
+                              </Form.Item>
+                              <Form.Item label="Autoplay">
+                                <Switch
+                                  checked={Boolean(activeNode.autoplay)}
+                                  onChange={(autoplay) =>
+                                    onUpdateNode(activeNode.id, { autoplay }, "Toggle autoplay")
+                                  }
+                                />
+                              </Form.Item>
+                            </Space>
+                          </Form>
+                        </Card>
+                      ) : (
+                        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+                          <Card size="small">
+                            <Space wrap>
+                              <Form.Item label="Bus" style={{ marginBottom: 0 }}>
+                                <Select
+                                  style={{ width: 160 }}
+                                  value={activeNode.busId ?? "music"}
+                                  options={busOptions}
+                                  onChange={(busId) =>
+                                    onUpdateNode(activeNode.id, { busId }, "Set audio bus")
+                                  }
+                                />
+                              </Form.Item>
+                              <Form.Item label="Volume" style={{ marginBottom: 0 }}>
+                                <InputNumber
+                                  min={0}
+                                  max={1}
+                                  step={0.1}
+                                  value={activeNode.volume ?? 1}
+                                  onChange={(v) => {
+                                    if (typeof v === "number") {
+                                      onUpdateNode(activeNode.id, { volume: v }, "Set volume");
+                                    }
+                                  }}
+                                />
+                              </Form.Item>
+                              <Form.Item label="Autoplay" style={{ marginBottom: 0 }}>
+                                <Switch
+                                  checked={Boolean(activeNode.autoplay)}
+                                  onChange={(autoplay) =>
+                                    onUpdateNode(activeNode.id, { autoplay }, "Toggle autoplay")
+                                  }
+                                />
+                              </Form.Item>
+                              <Form.Item
+                                label={i18n.t("object.audio.initialState")}
+                                style={{ marginBottom: 0 }}
+                              >
+                                <Select
+                                  allowClear
+                                  style={{ width: 150 }}
+                                  value={activeNode.initialState}
+                                  options={Object.keys(activeNode.states ?? {}).map((name) => ({
+                                    value: name,
+                                    label: name,
+                                  }))}
+                                  onChange={(val) =>
+                                    onSetSoundInitialState?.(activeNode.id, val ?? null)
+                                  }
+                                />
+                              </Form.Item>
+                            </Space>
+                          </Card>
+
+                          <Card size="small">
+                            <Form
+                              form={soundStateForm}
+                              layout="inline"
+                              initialValues={{
+                                stateName: "intro",
+                                loop: false,
+                                transitionMode: "immediate",
+                                fadeMs: 0,
+                              }}
+                              onFinish={(vals) => {
+                                if (!vals.assetId) return;
+                                onUpsertSoundState?.(activeNode.id, vals.stateName.trim(), {
+                                  assetId: vals.assetId,
+                                  loop: Boolean(vals.loop),
+                                  ...(vals.onClipEnd ? { onClipEnd: vals.onClipEnd.trim() } : {}),
+                                  transitionMode: vals.transitionMode,
+                                  fadeMs: vals.fadeMs ?? 0,
+                                });
+                                setEditingSoundState(null);
+                                soundStateForm.resetFields();
+                              }}
+                            >
+                              <Space wrap size={8}>
+                                <Form.Item
+                                  name="stateName"
+                                  rules={[{ required: true }]}
+                                  style={{ margin: 0 }}
+                                >
+                                  <Input
+                                    placeholder="State"
+                                    disabled={editingSoundState !== null}
+                                    style={{ width: 100 }}
+                                  />
+                                </Form.Item>
+                                <Form.Item
+                                  name="assetId"
+                                  rules={[{ required: true }]}
+                                  style={{ margin: 0 }}
+                                >
+                                  <Select
+                                    placeholder="Audio clip"
+                                    style={{ width: 180 }}
+                                    options={audioAssetOptions}
+                                  />
+                                </Form.Item>
+                                <Form.Item name="onClipEnd" style={{ margin: 0 }}>
+                                  <Input placeholder="onClipEnd state" style={{ width: 120 }} />
+                                </Form.Item>
+                                <Form.Item name="transitionMode" style={{ margin: 0 }}>
+                                  <Select
+                                    style={{ width: 115 }}
+                                    options={[
+                                      { value: "immediate", label: "immediate" },
+                                      { value: "onClipEnd", label: "onClipEnd" },
+                                    ]}
+                                  />
+                                </Form.Item>
+                                <Form.Item name="fadeMs" style={{ margin: 0 }}>
+                                  <InputNumber
+                                    min={0}
+                                    step={50}
+                                    addonBefore="Fade ms"
+                                    style={{ width: 135 }}
+                                  />
+                                </Form.Item>
+                                <Form.Item name="loop" valuePropName="checked" style={{ margin: 0 }}>
+                                  <Switch checkedChildren="Loop" unCheckedChildren="Once" />
+                                </Form.Item>
+                                <Button
+                                  type="primary"
+                                  htmlType="submit"
+                                  icon={
+                                    editingSoundState !== null ? <SaveOutlined /> : <PlusOutlined />
+                                  }
+                                >
+                                  {editingSoundState !== null
+                                    ? i18n.t("object.audio.saveState")
+                                    : i18n.t("object.audio.addState")}
+                                </Button>
+                                {editingSoundState !== null ? (
+                                  <Button
+                                    icon={<CloseOutlined />}
+                                    onClick={() => {
+                                      setEditingSoundState(null);
+                                      soundStateForm.resetFields();
+                                    }}
+                                  >
+                                    {i18n.t("object.cancelEdit")}
+                                  </Button>
+                                ) : null}
+                              </Space>
+                            </Form>
+
+                            <Divider style={{ margin: "12px 0" }} />
+
+                            <List
+                              size="small"
+                              dataSource={Object.entries(activeNode.states ?? {})}
+                              renderItem={([name, cfg]) => (
+                                <List.Item
+                                  actions={[
+                                    <Button
+                                      key="edit"
+                                      size="small"
+                                      icon={<EditOutlined />}
+                                      onClick={() => {
+                                        setEditingSoundState(name);
+                                        soundStateForm.setFieldsValue({
+                                          stateName: name,
+                                          assetId: cfg.assetId,
+                                          loop: Boolean(cfg.loop),
+                                          ...(cfg.onClipEnd ? { onClipEnd: cfg.onClipEnd } : {}),
+                                          transitionMode: cfg.transitionMode ?? "immediate",
+                                          fadeMs: cfg.fadeMs ?? 0,
+                                        });
+                                      }}
+                                    >
+                                      {i18n.t("object.editTween")}
+                                    </Button>,
+                                    <Popconfirm
+                                      key="del"
+                                      title={i18n.t("object.audio.deleteStateConfirm", { name })}
+                                      okText={i18n.t("files.delete")}
+                                      cancelText={i18n.t("object.cancelEdit")}
+                                      okButtonProps={{ danger: true }}
+                                      onConfirm={() => onDeleteSoundState?.(activeNode.id, name)}
+                                    >
+                                      <Button size="small" danger icon={<DeleteOutlined />} />
+                                    </Popconfirm>,
+                                  ]}
+                                >
+                                  <Space wrap>
+                                    <Text strong>{name}</Text>
+                                    {activeNode.initialState === name ? (
+                                      <Tag color="blue">{i18n.t("object.audio.initialState")}</Tag>
+                                    ) : null}
+                                    <Tag>
+                                      {manifest.assets[cfg.assetId]?.key ?? cfg.assetId}
+                                    </Tag>
+                                    {cfg.loop ? <Tag color="green">loop</Tag> : null}
+                                    {cfg.onClipEnd ? (
+                                      <Tag color="purple">onClipEnd → {cfg.onClipEnd}</Tag>
+                                    ) : null}
+                                    {cfg.fadeMs ? <Tag>{cfg.fadeMs}ms</Tag> : null}
+                                  </Space>
+                                </List.Item>
+                              )}
+                            />
+                          </Card>
+                        </Space>
+                      ),
+                  },
+                ]
+              : []),
+            ...(!isSoundNode
+              ? [
+                  {
+                    key: "tweens",
+                    label: i18n.t("object.tab.tweens"),
               children: (
                 <Card size="small">
                   <Form
@@ -1036,6 +1349,8 @@ export function ObjectEditorPanel({
                 </Card>
               ),
             },
+                ]
+              : []),
           ]}
         />
       )}

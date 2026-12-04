@@ -23,7 +23,7 @@ import { SnapshotBuilder, type RenderSnapshot } from "./render/SnapshotBuilder.j
 import { Entity } from "./scene/Entity.js";
 import type { Node } from "./scene/Node.js";
 import { Scene } from "./scene/Scene.js";
-import { SoundBasic } from "./scene/Sound.js";
+import { SoundBasic, SoundComplex } from "./scene/Sound.js";
 import type { ScriptConstructor } from "./scripting/Script.js";
 import type { PhysicsApi, SceneApi } from "./scripting/ScriptContext.js";
 import { ScriptHost } from "./scripting/ScriptHost.js";
@@ -203,6 +203,8 @@ export class Engine {
     this._currentScene.traversePreOrder((node) => {
       if (node instanceof Entity) {
         this.physicsAdapter.unregisterEntity(node.id);
+      } else if (node instanceof SoundComplex) {
+        this.audio.unregisterSoundComplex(node.id, 0);
       }
     }, true);
     this.scriptHost.detachSubtree(this._currentScene);
@@ -234,6 +236,11 @@ export class Engine {
         });
         if (voiceId !== null) {
           this.autoplayVoiceIds.push(voiceId);
+        }
+      } else if (node instanceof SoundComplex) {
+        this.audio.registerSoundComplex(node);
+        if (node.autoplay && node.enabled && node.initialState) {
+          this.audio.startSoundComplex(node.id);
         }
       }
     }, true);
@@ -323,6 +330,8 @@ export class Engine {
         node.traversePreOrder((n) => {
           if (n instanceof Entity) {
             this.physicsAdapter.unregisterEntity(n.id);
+          } else if (n instanceof SoundComplex) {
+            this.audio.unregisterSoundComplex(n.id, 0);
           }
         }, true);
         node.parent?.removeChild(node);

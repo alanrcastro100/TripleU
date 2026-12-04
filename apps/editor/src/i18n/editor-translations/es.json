@@ -32,5 +32,11 @@
   "object.saveTween": "Guardar Tween",
   "object.editTween": "Editar",
   "object.cancelEdit": "Cancelar",
-  "object.deleteTweenConfirm": "¿Eliminar el tween \"{id}\"?"
+  "object.deleteTweenConfirm": "¿Eliminar el tween \"{id}\"?",
+  "object.tab.audio": "Audio",
+  "object.audio.addState": "Agregar Estado",
+  "object.audio.saveState": "Guardar Estado",
+  "object.audio.deleteStateConfirm": "¿Eliminar estado de audio \"{name}\"?",
+  "export.webButton": "Exportar Web",
+  "export.modalTitle": "Exportación Web Completa (dist/web/)"
 }
