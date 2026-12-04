@@ -1,7 +1,15 @@
-import { DeleteOutlined, EditOutlined, UploadOutlined } from "@ant-design/icons";
+import {
+  ApartmentOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  FolderOpenOutlined,
+  PlusOutlined,
+  UploadOutlined,
+} from "@ant-design/icons";
 import type { AssetEntry, AssetType, ProjectManifest } from "@tripleu/runtime";
 import {
   Button,
+  Divider,
   Form,
   Input,
   List,
@@ -18,10 +26,14 @@ import type { EditorI18n } from "../i18n/i18n.js";
 const { Text } = Typography;
 
 export const ASSET_DRAG_MIME = "application/x-tripleu-asset";
+export const SCENE_DRAG_MIME = "application/x-tripleu-scene";
 
 export interface FileManagerPanelProps {
   readonly i18n: EditorI18n;
   readonly manifest: ProjectManifest;
+  readonly activeSceneId?: string;
+  readonly onOpenScene?: (sceneId: string) => void;
+  readonly onCreateScene?: (opts: { name: string; relPath: string }) => Promise<void>;
   readonly onImportAsset: (opts: {
     sourcePath: string;
     targetRelPath: string;
@@ -40,12 +52,16 @@ export interface FileManagerPanelProps {
 export function FileManagerPanel({
   i18n,
   manifest,
+  activeSceneId,
+  onOpenScene,
+  onCreateScene,
   onImportAsset,
   onRenameMoveAsset,
   onGetReferences,
   onDeleteAsset,
 }: FileManagerPanelProps) {
   const [importOpen, setImportOpen] = useState(false);
+  const [newSceneOpen, setNewSceneOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ id: string; entry: AssetEntry } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
@@ -57,9 +73,19 @@ export function FileManagerPanel({
     targetRelPath: string;
     type: AssetType;
   }>();
+  const [sceneForm] = Form.useForm<{ name: string; relPath: string }>();
   const [renameForm] = Form.useForm<{ newRelPath: string; newKey: string }>();
 
   const assetEntries = Object.entries(manifest.assets);
+  const sceneEntries = Object.entries(manifest.scenes);
+
+  const handleCreateScene = async () => {
+    if (!onCreateScene) return;
+    const vals = await sceneForm.validateFields();
+    await onCreateScene(vals);
+    setNewSceneOpen(false);
+    sceneForm.resetFields();
+  };
 
   const handleImport = async () => {
     const vals = await importForm.validateFields();
@@ -90,6 +116,66 @@ export function FileManagerPanel({
 
   return (
     <div style={{ padding: 16 }}>
+      <Space style={{ marginBottom: 12, width: "100%", justifyContent: "space-between" }}>
+        <Space>
+          <Text strong>{i18n.t("files.scenesTitle")}</Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {i18n.t("files.dragSceneHint")}
+          </Text>
+        </Space>
+        {onCreateScene ? (
+          <Button
+            size="small"
+            icon={<PlusOutlined />}
+            onClick={() => setNewSceneOpen(true)}
+          >
+            {i18n.t("files.newScene")}
+          </Button>
+        ) : null}
+      </Space>
+
+      <List
+        size="small"
+        bordered
+        style={{ marginBottom: 16 }}
+        dataSource={sceneEntries}
+        renderItem={([id, entry]) => (
+          <List.Item
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData(
+                SCENE_DRAG_MIME,
+                JSON.stringify({ sceneId: id, key: entry.key, path: entry.path }),
+              );
+            }}
+            actions={
+              onOpenScene
+                ? [
+                    <Button
+                      key="open"
+                      size="small"
+                      type={id === activeSceneId ? "primary" : "default"}
+                      icon={<FolderOpenOutlined />}
+                      onClick={() => onOpenScene(id)}
+                    >
+                      {i18n.t("files.openScene")}
+                    </Button>,
+                  ]
+                : undefined
+            }
+          >
+            <Space>
+              <ApartmentOutlined />
+              <Text strong>{entry.key}</Text>
+              <Text type="secondary">{entry.path}</Text>
+              {id === activeSceneId ? <Tag color="blue">{i18n.t("scene.activeScene")}</Tag> : null}
+            </Space>
+          </List.Item>
+        )}
+      />
+
+      <Divider style={{ margin: "12px 0" }} />
+
       <Space style={{ marginBottom: 12, width: "100%", justifyContent: "space-between" }}>
         <Text strong>{i18n.t("files.title")}</Text>
         <Button type="primary" size="small" icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
@@ -145,6 +231,26 @@ export function FileManagerPanel({
           )}
         />
       )}
+
+      <Modal
+        open={newSceneOpen}
+        title={i18n.t("files.newScene")}
+        onOk={() => void handleCreateScene()}
+        onCancel={() => setNewSceneOpen(false)}
+      >
+        <Form
+          form={sceneForm}
+          layout="vertical"
+          initialValues={{ name: "NewScene", relPath: "scenes/new-scene.u3scene.json" }}
+        >
+          <Form.Item name="name" label={i18n.t("files.sceneName")} rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="relPath" label={i18n.t("files.scenePath")} rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         title={i18n.t("files.import")}

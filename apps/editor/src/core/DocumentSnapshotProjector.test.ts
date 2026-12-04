@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  Entity,
   EventBus,
   HeadlessPlatformAdapter,
   HierarchyCycleError,
@@ -96,6 +97,7 @@ describe("DocumentSnapshotProjector & scene-commands", () => {
         findById: () => null,
         findByName: () => null,
         spawn: (f) => f("dyn_1"),
+        instantiate: () => new Entity("dyn_inst"),
         destroy: () => {},
         loadScene: () => {},
       },

@@ -29,6 +29,7 @@ import { ScriptHost } from "./scripting/ScriptHost.js";
 import { MissingAssetError } from "./serialization/errors.js";
 import {
   buildSceneFromDocument,
+  buildSceneInstanceRoot,
   type ProjectManifest,
   type SceneDocument,
 } from "./serialization/serializers.js";
@@ -122,6 +123,29 @@ export class Engine {
         }
         return node;
       },
+      instantiate: (sceneId, opts): Entity => {
+        const doc = this.sceneDocs[sceneId];
+        if (!doc) {
+          throw new MissingAssetError(sceneId, "scene not registered in Engine");
+        }
+        const id = opts?.id ?? `dyn_${this.nextDynamicId++}`;
+        const root = buildSceneInstanceRoot(
+          doc,
+          id,
+          {
+            manifest: this.manifest,
+            scriptHost: this.scriptHost,
+            resolveScene: (sid) => this.sceneDocs[sid],
+          },
+          {
+            ...(opts?.name !== undefined ? { name: opts.name } : {}),
+            ...(opts?.overrides !== undefined ? { overrides: opts.overrides } : {}),
+          },
+        );
+        (opts?.parent ?? this._currentScene).addChild(root);
+        this.registerSubtreeRuntimeHooks(root);
+        return root;
+      },
       destroy: (node: Node): void => {
         if (!node.pendingDestroy) {
           node._markPendingDestroy();
@@ -189,9 +213,14 @@ export class Engine {
     this._currentScene = buildSceneFromDocument(doc, {
       manifest: this.manifest,
       scriptHost: this.scriptHost,
+      resolveScene: (sid) => this.sceneDocs[sid],
     });
 
-    this._currentScene.traversePreOrder((node) => {
+    this.registerSubtreeRuntimeHooks(this._currentScene);
+  }
+
+  private registerSubtreeRuntimeHooks(subtreeRoot: Node): void {
+    subtreeRoot.traversePreOrder((node) => {
       if (node instanceof Entity) {
         this.physicsAdapter.registerEntity(node);
       } else if (node instanceof SoundBasic && node.autoplay && node.enabled) {

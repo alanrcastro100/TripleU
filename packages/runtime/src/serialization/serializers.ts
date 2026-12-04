@@ -14,6 +14,7 @@ import type { Transform2DData } from "../scene/Transform2D.js";
 import type { JsonValue } from "../scripting/Script.js";
 import type { ScriptHost } from "../scripting/ScriptHost.js";
 import { MissingAssetError, SchemaValidationError } from "./errors.js";
+import { expandSceneInstance } from "./scene-instance.js";
 
 export type AssetType = "texture" | "audio" | "font" | "bitmapFont";
 
@@ -138,7 +139,8 @@ export interface SceneDocument {
 export interface SceneBuildContext {
   readonly manifest: ProjectManifest;
   readonly scriptHost: ScriptHost;
-  readonly resolveScene?: (sceneId: string) => SceneDocument;
+  readonly resolveScene?: (sceneId: string) => SceneDocument | undefined;
+  readonly activeSceneStack?: readonly string[];
 }
 
 const VALID_ASSET_TYPES = new Set<string>(["texture", "audio", "font", "bitmapFont"]);
@@ -392,6 +394,30 @@ function validateSerializedNode(raw: unknown, path: string): SerializedNode {
   }
   if (type === "SceneInstance") {
     expectString(raw.instanceOf, `${path}.instanceOf`);
+    if (raw.overrides !== undefined) {
+      if (!isRecord(raw.overrides)) {
+        throw new SchemaValidationError(`${path}.overrides`, "expected object");
+      }
+      for (const [overridePath, patch] of Object.entries(raw.overrides)) {
+        if (
+          overridePath !== "root" &&
+          (!overridePath.startsWith("root/") ||
+            overridePath.length <= "root/".length ||
+            overridePath.split("/").some((seg) => seg.length === 0))
+        ) {
+          throw new SchemaValidationError(
+            `${path}.overrides["${overridePath}"]`,
+            'override path must be "root" or "root/<path>" with non-empty segments',
+          );
+        }
+        if (!isRecord(patch)) {
+          throw new SchemaValidationError(
+            `${path}.overrides["${overridePath}"]`,
+            "expected override patch object",
+          );
+        }
+      }
+    }
   }
   if (raw.children !== undefined) {
     if (!Array.isArray(raw.children)) {
@@ -562,8 +588,23 @@ function instantiateNode(data: SerializedNode, ctx: SceneBuildContext): Node {
       });
       break;
     }
+    case "SceneInstance": {
+      if (!ctx.resolveScene) {
+        throw new MissingAssetError(
+          data.instanceOf ?? "",
+          `SceneInstance "${data.id}" requires resolveScene in SceneBuildContext`,
+        );
+      }
+      const expanded = expandSceneInstance(data, {
+        resolveScene: ctx.resolveScene,
+        ...(ctx.activeSceneStack ? { activeSceneStack: ctx.activeSceneStack } : {}),
+        strictOverrides: true,
+        strictMissingScene: true,
+      });
+      return instantiateNode(expanded.root, ctx);
+    }
     default:
-      // Forward-compatible placeholder for v0.4 SceneInstance / v0.6 SoundComplex
+      // Forward-compatible placeholder for v0.6 SoundComplex
       node = new Node(data.id, data.name);
       break;
   }
@@ -591,9 +632,47 @@ export function buildSceneFromDocument(
   doc: SceneDocument,
   ctx: SceneBuildContext,
 ): Scene {
-  const root = instantiateNode(doc.root, ctx);
+  const nextCtx: SceneBuildContext = {
+    ...ctx,
+    activeSceneStack: ctx.activeSceneStack ?? [doc.id],
+  };
+  const root = instantiateNode(doc.root, nextCtx);
   if (!(root instanceof Scene)) {
     throw new SchemaValidationError("$.root", "failed to instantiate Scene root");
   }
   return root;
+}
+
+export function buildSceneInstanceRoot(
+  sourceDoc: SceneDocument,
+  instanceId: string,
+  ctx: SceneBuildContext,
+  options?: {
+    readonly name?: string;
+    readonly overrides?: Readonly<Record<string, Partial<SerializedNode>>>;
+  },
+): Entity {
+  const synthetic: SerializedNode = {
+    id: instanceId,
+    type: "SceneInstance",
+    ...(options?.name !== undefined ? { name: options.name } : {}),
+    instanceOf: sourceDoc.id,
+    ...(options?.overrides !== undefined ? { overrides: options.overrides } : {}),
+  };
+
+  const resolveScene = (sceneId: string): SceneDocument | undefined =>
+    sceneId === sourceDoc.id ? sourceDoc : ctx.resolveScene?.(sceneId);
+
+  const expanded = expandSceneInstance(synthetic, {
+    resolveScene,
+    ...(ctx.activeSceneStack ? { activeSceneStack: ctx.activeSceneStack } : {}),
+    strictOverrides: true,
+    strictMissingScene: true,
+  });
+
+  const node = instantiateNode(expanded.root, { ...ctx, resolveScene });
+  if (!(node instanceof Entity)) {
+    throw new SchemaValidationError("$.root", "failed to instantiate SceneInstance Entity root");
+  }
+  return node;
 }

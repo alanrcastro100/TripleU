@@ -16,7 +16,7 @@ import {
 } from "../core/DocumentSnapshotProjector.js";
 import { findSerializedNode, snapValue } from "../core/scene-commands.js";
 import type { EditorI18n } from "../i18n/i18n.js";
-import { ASSET_DRAG_MIME } from "./FileManagerPanel.js";
+import { ASSET_DRAG_MIME, SCENE_DRAG_MIME } from "./FileManagerPanel.js";
 
 const { Text } = Typography;
 
@@ -26,10 +26,12 @@ export interface SceneViewportProps {
   readonly i18n: EditorI18n;
   readonly manifest: ProjectManifest;
   readonly scene: SceneDocument;
+  readonly scenes?: Readonly<Record<string, SceneDocument>>;
   readonly selectedNodeId: string | null;
   readonly onSelectNode: (nodeId: string | null) => void;
   readonly onCommitTransform: (nodeId: string, patch: Partial<Transform2DData>) => void;
   readonly onDropAsset: (assetId: string, worldX: number, worldY: number) => void;
+  readonly onDropScene?: (sceneId: string, worldX: number, worldY: number) => void;
 }
 
 function makeMissingTexture(): Texture {
@@ -49,10 +51,12 @@ export function SceneViewport({
   i18n,
   manifest,
   scene,
+  scenes,
   selectedNodeId,
   onSelectNode,
   onCommitTransform,
   onDropAsset,
+  onDropScene,
 }: SceneViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<AssetRenderManager | null>(null);
@@ -69,8 +73,8 @@ export function SceneViewport({
   } | null>(null);
 
   const projected = useMemo(
-    () => projectSceneToSnapshot({ manifest, scene }),
-    [manifest, scene],
+    () => projectSceneToSnapshot({ manifest, scene, ...(scenes ? { scenes } : {}) }),
+    [manifest, scene, scenes],
   );
 
   useEffect(() => {
@@ -128,11 +132,15 @@ export function SceneViewport({
     const node = findSerializedNode(scene.root, selectedNodeId);
     if (!node) return;
     const pt = rendererRef.current.clientToViewport(e.clientX, e.clientY);
+    const tf =
+      node.type === "SceneInstance"
+        ? node.overrides?.root?.transform
+        : node.transform;
     setDragOrigin({
       startX: pt.x,
       startY: pt.y,
-      nodeX: node.transform?.x ?? 0,
-      nodeY: node.transform?.y ?? 0,
+      nodeX: tf?.x ?? 0,
+      nodeY: tf?.y ?? 0,
     });
   };
 
@@ -156,8 +164,26 @@ export function SceneViewport({
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    if (!rendererRef.current) return;
+
+    const rawScene = e.dataTransfer.getData(SCENE_DRAG_MIME);
+    if (rawScene && onDropScene) {
+      try {
+        const parsed = JSON.parse(rawScene) as { sceneId?: string };
+        if (parsed.sceneId) {
+          const pt = rendererRef.current.clientToViewport(e.clientX, e.clientY);
+          const x = gridSnap ? snapValue(pt.x, gridSize) : pt.x;
+          const y = gridSnap ? snapValue(pt.y, gridSize) : pt.y;
+          onDropScene(parsed.sceneId, x, y);
+        }
+      } catch {
+        // Ignore malformed scene drop payload
+      }
+      return;
+    }
+
     const raw = e.dataTransfer.getData(ASSET_DRAG_MIME);
-    if (!raw || !rendererRef.current) return;
+    if (!raw) return;
     try {
       const parsed = JSON.parse(raw) as { assetId?: string; assetType?: string };
       if (parsed.assetId && parsed.assetType === "texture") {

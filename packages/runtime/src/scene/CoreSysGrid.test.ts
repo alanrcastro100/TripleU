@@ -13,6 +13,7 @@ import {
 import { CoreSys } from "./CoreSys.js";
 import { CoreSysGrid } from "./CoreSysGrid.js";
 import { CoreSysGridSeq } from "./CoreSysGridSeq.js";
+import { Entity } from "./Entity.js";
 import { EntitySprite } from "./EntitySprite.js";
 import { Scene } from "./Scene.js";
 
@@ -219,6 +220,7 @@ describe("CoreSysGrid & CoreSysGridSeq", () => {
         findById: () => null,
         findByName: () => null,
         spawn: (f) => f("dyn_1"),
+        instantiate: () => new Entity("dyn_inst"),
         destroy: () => {},
         loadScene: () => {},
       },

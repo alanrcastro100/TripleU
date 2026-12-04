@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EventBus } from "../core/EventBus.js";
 import { TimerManager } from "../core/TimerManager.js";
 import { InputManager } from "../input/InputManager.js";
+import { Entity } from "../scene/Entity.js";
 import { EntityText } from "../scene/EntityText.js";
 import { EntityTilingSprite } from "../scene/EntityTilingSprite.js";
 import { Scene } from "../scene/Scene.js";
@@ -101,6 +102,7 @@ describe("serializers", () => {
         findById: () => null,
         findByName: () => null,
         spawn: (f) => f("dyn_1"),
+        instantiate: () => new Entity("dyn_inst"),
         destroy: () => {},
         loadScene: () => {},
       },

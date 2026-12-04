@@ -1,8 +1,10 @@
 import type { EventHandler, Unsubscribe } from "../core/EventBus.js";
 import type { TimerHandle } from "../core/TimerManager.js";
 import type { InputApi } from "../input/InputManager.js";
+import type { Entity } from "../scene/Entity.js";
 import type { Node } from "../scene/Node.js";
 import type { Scene } from "../scene/Scene.js";
+import type { SerializedNode } from "../serialization/serializers.js";
 
 export interface EventApi {
   emit<T = unknown>(event: string, payload?: T): void;
@@ -32,11 +34,19 @@ export interface AudioApi {
   setBusMute(busIdOrName: string, mute: boolean): void;
 }
 
+export interface InstantiateSceneOptions {
+  readonly parent?: Node;
+  readonly id?: string;
+  readonly name?: string;
+  readonly overrides?: Readonly<Record<string, Partial<SerializedNode>>>;
+}
+
 export interface SceneApi {
   readonly current: Scene;
   findById(id: string): Node | null;
   findByName(name: string): Node | null;
   spawn<T extends Node>(factory: (id: string) => T, parent?: Node): T;
+  instantiate(sceneId: string, options?: InstantiateSceneOptions): Entity;
   destroy(node: Node): void;
   loadScene(sceneId: string): void;
 }

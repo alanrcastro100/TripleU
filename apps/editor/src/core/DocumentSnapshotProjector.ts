@@ -1,6 +1,8 @@
 import {
+  CyclicSceneInstanceError,
   composeLocalMatrix,
   decomposeMatrix2D,
+  expandSceneInstance,
   multiplyMatrix2D,
   type Matrix2D,
   type ProjectManifest,
@@ -26,15 +28,23 @@ export interface EditorCameraOverride {
   readonly rotation?: number;
 }
 
+export interface CyclicInstanceWarning {
+  readonly nodeId: string;
+  readonly cycle: readonly string[];
+}
+
 export interface ProjectSceneOptions {
   readonly manifest: ProjectManifest;
   readonly scene: SceneDocument;
+  readonly scenes?: Readonly<Record<string, SceneDocument>>;
   readonly editorCamera?: EditorCameraOverride;
 }
 
 export interface ProjectedSceneResult {
   readonly snapshot: RenderSnapshot;
   readonly missingAssetNodeIds: readonly string[];
+  readonly missingSceneInstanceNodeIds: readonly string[];
+  readonly cyclicSceneInstances: readonly CyclicInstanceWarning[];
 }
 
 const ENTITY_TYPES = new Set<string>([
@@ -68,6 +78,8 @@ export function projectSceneToSnapshot(
   const viewport = manifest.settings.viewport;
   const entries: Array<{ item: RenderItem; order: number }> = [];
   const missingAssetNodeIds: string[] = [];
+  const missingSceneInstanceNodeIds: string[] = [];
+  const cyclicSceneInstances: CyclicInstanceWarning[] = [];
   let order = 0;
   let activeSceneCam: RenderCamera | null = null;
 
@@ -77,6 +89,31 @@ export function projectSceneToSnapshot(
     inheritedSpace: RenderSpace,
   ): void => {
     if (node.enabled === false) return;
+
+    if (node.type === "SceneInstance") {
+      if (!options.scenes) return;
+      try {
+        const expanded = expandSceneInstance(node, {
+          resolveScene: (id) => options.scenes![id],
+          activeSceneStack: [scene.id],
+          strictOverrides: false,
+          strictMissingScene: false,
+        });
+        if (expanded.missingSceneId !== null) {
+          missingSceneInstanceNodeIds.push(node.id);
+          return;
+        }
+        visit(expanded.root, parentMatrix, inheritedSpace);
+      } catch (err) {
+        if (err instanceof CyclicSceneInstanceError) {
+          cyclicSceneInstances.push({ nodeId: node.id, cycle: err.cycle });
+          return;
+        }
+        throw err;
+      }
+      return;
+    }
+
     const isEntity = ENTITY_TYPES.has(node.type);
     if (isEntity && node.visible === false) return;
 
@@ -261,5 +298,7 @@ export function projectSceneToSnapshot(
   return {
     snapshot,
     missingAssetNodeIds,
+    missingSceneInstanceNodeIds,
+    cyclicSceneInstances,
   };
 }

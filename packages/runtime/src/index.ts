@@ -96,6 +96,7 @@ export type {
   AudioApi,
   AudioPlayOptions,
   EventApi,
+  InstantiateSceneOptions,
   PhysicsApi,
   PlatformApi,
   RaycastHit,
@@ -112,11 +113,21 @@ export {
 
 export {
   CyclicSceneInstanceError,
+  InvalidOverridePathError,
   MissingAssetError,
   SchemaValidationError,
 } from "./serialization/errors.js";
 export {
+  expandSceneInstance,
+  findSceneInstanceCycle,
+  mergeSerializedNodeOverride,
+  type ExpandSceneInstanceOptions,
+  type ExpandedSceneInstanceResult,
+  type SceneResolver,
+} from "./serialization/scene-instance.js";
+export {
   buildSceneFromDocument,
+  buildSceneInstanceRoot,
   parseProjectManifest,
   parseSceneDocument,
   type AssetEntry,

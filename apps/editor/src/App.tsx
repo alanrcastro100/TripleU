@@ -14,7 +14,18 @@ import type {
   SerializedNode,
   SerializedNodeType,
 } from "@tripleu/runtime";
-import { Button, ConfigProvider, Layout, Menu, Space, Splitter, Typography, message } from "antd";
+import {
+  Button,
+  ConfigProvider,
+  Layout,
+  Menu,
+  Select,
+  Space,
+  Splitter,
+  Typography,
+  message,
+  notification,
+} from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FileManagerPanel } from "./components/FileManagerPanel.js";
 import { HierarchyPanel } from "./components/HierarchyPanel.js";
@@ -38,6 +49,7 @@ import { MemoryProjectFs, joinPath, type ProjectFs } from "./core/ProjectFs.js";
 import { ProjectPersistence } from "./core/ProjectPersistence.js";
 import type { ScriptDiagnostic } from "./core/ScriptCompiler.js";
 import { ScriptManagerService } from "./core/ScriptManagerService.js";
+import { generateAssetsGenTs } from "./core/assets-gen.js";
 import {
   createAddNodeCommand,
   createAttachScriptCommand,
@@ -49,6 +61,17 @@ import {
   createUpdateTransformCommand,
   findSerializedNode,
 } from "./core/scene-commands.js";
+import {
+  createAddSceneInstanceCommand,
+  createNewSceneCommand,
+  createPruneStaleOverridesCommand,
+  createRevertAllOverridesCommand,
+  createRevertOverrideFieldCommand,
+  createSetInstanceOverrideCommand,
+  resolveInstanceInspection,
+  wouldCreateSceneCycle,
+  type SceneSelection,
+} from "./core/scene-instance-editor.js";
 import enBundle from "./i18n/editor-translations/en.json";
 import esBundle from "./i18n/editor-translations/es.json";
 import { EditorI18n } from "./i18n/i18n.js";
@@ -86,7 +109,7 @@ export function App() {
   const [doc, setDoc] = useState<EditorDocument | null>(null);
   const [docState, setDocState] = useState<EditorDocumentState | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>("scene");
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<SceneSelection | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playKey, setPlayKey] = useState(0);
   const [scriptsStale, setScriptsStale] = useState(false);
@@ -164,7 +187,7 @@ export function App() {
       const created = await persistence.createProject(opts);
       setDoc(created);
       setSettings((s) => addRecentProject(s, created.state.manifestPath));
-      setSelectedNodeId(null);
+      setSelection(null);
       setActiveTab("scene");
     } catch (err) {
       void message.error(err instanceof Error ? err.message : String(err));
@@ -176,7 +199,7 @@ export function App() {
       const opened = await persistence.openProject(manifestPath);
       setDoc(opened);
       setSettings((s) => addRecentProject(s, manifestPath));
-      setSelectedNodeId(null);
+      setSelection(null);
       setActiveTab("scene");
     } catch (err) {
       void message.error(err instanceof Error ? err.message : String(err));
@@ -206,21 +229,127 @@ export function App() {
         : {}),
     };
     doc.execute(createAddNodeCommand(docState.activeSceneId, parentId, node));
-    setSelectedNodeId(id);
+    setSelection({ kind: "node", nodeId: id });
+  };
+
+  const handleOpenScene = (sceneId: string) => {
+    if (!doc) return;
+    doc.setActiveScene(sceneId);
+    setSelection(null);
+    setActiveTab("scene");
+  };
+
+  const handleCreateScene = async (opts: { name: string; relPath: string }) => {
+    if (!doc || !docState) return;
+    const sceneId = crypto.randomUUID();
+    const keyBase = opts.name
+      .replace(/[^a-zA-Z0-9]+/g, " ")
+      .trim()
+      .split(/\s+/)
+      .map((part, idx) =>
+        idx === 0
+          ? part.charAt(0).toLowerCase() + part.slice(1)
+          : part.charAt(0).toUpperCase() + part.slice(1),
+      )
+      .join("");
+    const key = `scenes.${keyBase || "scene"}`;
+    doc.execute(
+      createNewSceneCommand({
+        sceneId,
+        name: opts.name,
+        key,
+        relPath: opts.relPath,
+      }),
+    );
+    await fsRef.current.writeTextAtomic(
+      joinPath(doc.state.projectDir, "assets.gen.ts"),
+      generateAssetsGenTs(doc.state.manifest),
+    );
+    doc.setActiveScene(sceneId);
+    setSelection(null);
+    setActiveTab("scene");
+  };
+
+  const handleInstanceScene = (
+    sourceSceneId: string,
+    parentId: string,
+    worldPos?: { x: number; y: number },
+  ) => {
+    if (!doc || !docState) return;
+    const cycle = wouldCreateSceneCycle(
+      docState.activeSceneId,
+      sourceSceneId,
+      docState.scenes,
+    );
+    if (cycle) {
+      const readable = cycle.map((id) => docState.scenes[id]?.name ?? id).join(" → ");
+      notification.error({
+        message: i18n.t("scene.instance.cycleError", { cycle: readable }),
+      });
+      return;
+    }
+    const id = `inst_${nodeSeqRef.current++}`;
+    const sourceName = docState.scenes[sourceSceneId]?.name ?? id;
+    doc.execute(
+      createAddSceneInstanceCommand(docState.activeSceneId, parentId, {
+        id,
+        type: "SceneInstance",
+        name: sourceName,
+        instanceOf: sourceSceneId,
+        ...(worldPos
+          ? { overrides: { root: { transform: { x: worldPos.x, y: worldPos.y } } } }
+          : {}),
+      }),
+    );
+    setSelection({ kind: "node", nodeId: id });
   };
 
   const activeScene = docState ? docState.scenes[docState.activeSceneId] ?? null : null;
+  const selectedLocalNodeId = selection?.kind === "node" ? selection.nodeId : null;
   const selectedNode =
-    activeScene && selectedNodeId
-      ? findSerializedNode(activeScene.root, selectedNodeId)
+    activeScene && selectedLocalNodeId
+      ? findSerializedNode(activeScene.root, selectedLocalNodeId)
       : null;
 
-  const missingAssetNodeIds = useMemo(() => {
-    if (!docState || !activeScene) return [];
-    return projectSceneToSnapshot({
+  const instanceInspection = useMemo(() => {
+    if (!docState || !activeScene || !selection) return null;
+    if (selection.kind === "instanceChild") {
+      return resolveInstanceInspection(
+        activeScene,
+        selection.instanceNodeId,
+        selection.relativePath,
+        docState.scenes,
+      );
+    }
+    if (selectedNode?.type === "SceneInstance") {
+      return resolveInstanceInspection(
+        activeScene,
+        selectedNode.id,
+        "root",
+        docState.scenes,
+      );
+    }
+    return null;
+  }, [docState, activeScene, selection, selectedNode]);
+
+  const projectedDiagnostics = useMemo(() => {
+    if (!docState || !activeScene) {
+      return {
+        missingAssetNodeIds: [] as readonly string[],
+        missingSceneInstanceNodeIds: [] as readonly string[],
+        cyclicSceneInstanceNodeIds: [] as readonly string[],
+      };
+    }
+    const res = projectSceneToSnapshot({
       manifest: docState.manifest,
       scene: activeScene,
-    }).missingAssetNodeIds;
+      scenes: docState.scenes,
+    });
+    return {
+      missingAssetNodeIds: res.missingAssetNodeIds,
+      missingSceneInstanceNodeIds: res.missingSceneInstanceNodeIds,
+      cyclicSceneInstanceNodeIds: res.cyclicSceneInstances.map((c) => c.nodeId),
+    };
   }, [docState, activeScene]);
 
   return (
@@ -304,6 +433,16 @@ export function App() {
               </div>
 
               <Space>
+                <Select
+                  size="small"
+                  style={{ width: 170 }}
+                  value={docState.activeSceneId}
+                  options={Object.entries(docState.scenes).map(([id, s]) => ({
+                    value: id,
+                    label: s.name,
+                  }))}
+                  onChange={(sceneId) => handleOpenScene(sceneId)}
+                />
                 <Button
                   icon={<SaveOutlined />}
                   disabled={!doc.isDirty}
@@ -361,13 +500,20 @@ export function App() {
                       <HierarchyPanel
                         i18n={i18n}
                         scene={activeScene}
-                        selectedNodeId={selectedNodeId}
-                        missingAssetNodeIds={missingAssetNodeIds}
-                        onSelectNode={setSelectedNodeId}
+                        scenes={docState.scenes}
+                        selection={selection}
+                        missingAssetNodeIds={projectedDiagnostics.missingAssetNodeIds}
+                        missingSceneInstanceNodeIds={
+                          projectedDiagnostics.missingSceneInstanceNodeIds
+                        }
+                        cyclicSceneInstanceNodeIds={
+                          projectedDiagnostics.cyclicSceneInstanceNodeIds
+                        }
+                        onSelect={setSelection}
                         onAddNode={handleAddNode}
                         onDeleteNode={(id) => {
                           doc.execute(createDeleteNodeCommand(docState.activeSceneId, id));
-                          setSelectedNodeId(null);
+                          setSelection(null);
                         }}
                         onReparentNode={(nodeId, newParentId, idx) => {
                           try {
@@ -385,6 +531,9 @@ export function App() {
                             );
                           }
                         }}
+                        onDropScene={(sourceSceneId, parentId) =>
+                          handleInstanceScene(sourceSceneId, parentId)
+                        }
                       />
                     </Splitter.Panel>
                     <Splitter.Panel min={320}>
@@ -392,13 +541,29 @@ export function App() {
                         i18n={i18n}
                         manifest={docState.manifest}
                         scene={activeScene}
-                        selectedNodeId={selectedNodeId}
-                        onSelectNode={setSelectedNodeId}
-                        onCommitTransform={(nodeId, patch) =>
-                          doc.execute(
-                            createUpdateTransformCommand(docState.activeSceneId, nodeId, patch),
-                          )
+                        scenes={docState.scenes}
+                        selectedNodeId={selectedLocalNodeId}
+                        onSelectNode={(id) =>
+                          setSelection(id ? { kind: "node", nodeId: id } : null)
                         }
+                        onCommitTransform={(nodeId, patch) => {
+                          const target = findSerializedNode(activeScene.root, nodeId);
+                          if (target?.type === "SceneInstance") {
+                            doc.execute(
+                              createSetInstanceOverrideCommand(
+                                docState.activeSceneId,
+                                nodeId,
+                                "root",
+                                { transform: patch },
+                                "Move SceneInstance",
+                              ),
+                            );
+                          } else {
+                            doc.execute(
+                              createUpdateTransformCommand(docState.activeSceneId, nodeId, patch),
+                            );
+                          }
+                        }}
                         onDropAsset={(assetId, worldX, worldY) => {
                           const id = `sprite_${nodeSeqRef.current++}`;
                           doc.execute(
@@ -410,8 +575,14 @@ export function App() {
                               transform: { x: worldX, y: worldY },
                             }),
                           );
-                          setSelectedNodeId(id);
+                          setSelection({ kind: "node", nodeId: id });
                         }}
+                        onDropScene={(sourceSceneId, worldX, worldY) =>
+                          handleInstanceScene(sourceSceneId, activeScene.root.id, {
+                            x: worldX,
+                            y: worldY,
+                          })
+                        }
                       />
                     </Splitter.Panel>
                     <Splitter.Panel defaultSize={320} min={240} max="45%">
@@ -419,12 +590,13 @@ export function App() {
                         i18n={i18n}
                         manifest={docState.manifest}
                         node={selectedNode}
+                        instanceInspection={instanceInspection}
                         onUpdateNode={(patch, label) => {
-                          if (selectedNodeId) {
+                          if (selectedLocalNodeId) {
                             doc.execute(
                               createUpdateNodeCommand(
                                 docState.activeSceneId,
-                                selectedNodeId,
+                                selectedLocalNodeId,
                                 patch,
                                 label,
                               ),
@@ -432,38 +604,85 @@ export function App() {
                           }
                         }}
                         onUpdateTransform={(patch) => {
-                          if (selectedNodeId) {
+                          if (selectedLocalNodeId) {
                             doc.execute(
                               createUpdateTransformCommand(
                                 docState.activeSceneId,
-                                selectedNodeId,
+                                selectedLocalNodeId,
                                 patch,
                               ),
                             );
                           }
                         }}
                         onAttachScript={(binding) => {
-                          if (selectedNodeId) {
+                          if (selectedLocalNodeId) {
                             doc.execute(
                               createAttachScriptCommand(
                                 docState.activeSceneId,
-                                selectedNodeId,
+                                selectedLocalNodeId,
                                 binding,
                               ),
                             );
                           }
                         }}
                         onDetachScript={(idx) => {
-                          if (selectedNodeId) {
+                          if (selectedLocalNodeId) {
                             doc.execute(
                               createDetachScriptCommand(
                                 docState.activeSceneId,
-                                selectedNodeId,
+                                selectedLocalNodeId,
                                 idx,
                               ),
                             );
                           }
                         }}
+                        onSetInstanceOverride={(patch, label) => {
+                          if (instanceInspection) {
+                            doc.execute(
+                              createSetInstanceOverrideCommand(
+                                docState.activeSceneId,
+                                instanceInspection.instanceNodeId,
+                                instanceInspection.relativePath,
+                                patch,
+                                label,
+                              ),
+                            );
+                          }
+                        }}
+                        onRevertOverrideField={(fieldPath) => {
+                          if (instanceInspection) {
+                            doc.execute(
+                              createRevertOverrideFieldCommand(
+                                docState.activeSceneId,
+                                instanceInspection.instanceNodeId,
+                                instanceInspection.relativePath,
+                                fieldPath,
+                              ),
+                            );
+                          }
+                        }}
+                        onRevertAllOverrides={(relPath) => {
+                          if (instanceInspection) {
+                            doc.execute(
+                              createRevertAllOverridesCommand(
+                                docState.activeSceneId,
+                                instanceInspection.instanceNodeId,
+                                relPath,
+                              ),
+                            );
+                          }
+                        }}
+                        onPruneStaleOverrides={() => {
+                          if (instanceInspection) {
+                            doc.execute(
+                              createPruneStaleOverridesCommand(
+                                docState.activeSceneId,
+                                instanceInspection.instanceNodeId,
+                              ),
+                            );
+                          }
+                        }}
+                        onOpenSourceScene={handleOpenScene}
                       />
                     </Splitter.Panel>
                   </Splitter>
@@ -472,6 +691,9 @@ export function App() {
                     <FileManagerPanel
                       i18n={i18n}
                       manifest={docState.manifest}
+                      activeSceneId={docState.activeSceneId}
+                      onOpenScene={handleOpenScene}
+                      onCreateScene={handleCreateScene}
                       onImportAsset={async (opts) => {
                         try {
                           await assetService.importAsset(opts);

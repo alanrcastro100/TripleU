@@ -35,6 +35,7 @@ function makeHost(seed = 12345) {
         (parent ?? scene).addChild(n);
         return n;
       },
+      instantiate: () => new Entity("dyn_inst"),
       destroy: (n) => n._markPendingDestroy(),
       loadScene: () => {},
     },

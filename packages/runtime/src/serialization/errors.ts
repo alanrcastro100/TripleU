@@ -31,3 +31,19 @@ export class CyclicSceneInstanceError extends Error {
     this.cycle = Object.freeze([...cycle]);
   }
 }
+
+export class InvalidOverridePathError extends Error {
+  readonly instanceNodeId: string;
+  readonly sourceSceneId: string;
+  readonly overridePath: string;
+
+  constructor(instanceNodeId: string, sourceSceneId: string, overridePath: string) {
+    super(
+      `Invalid override path "${overridePath}" on SceneInstance "${instanceNodeId}" (source scene "${sourceSceneId}")`,
+    );
+    this.name = "InvalidOverridePathError";
+    this.instanceNodeId = instanceNodeId;
+    this.sourceSceneId = sourceSceneId;
+    this.overridePath = overridePath;
+  }
+}
