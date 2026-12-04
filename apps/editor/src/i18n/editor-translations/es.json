@@ -2,6 +2,7 @@
   "app.title": "Editor TripleU",
   "nav.welcome": "Inicio",
   "nav.sceneEditor": "Editor de Escenas",
+  "nav.objectEditor": "Editor de Objetos",
   "nav.projectDetails": "Detalles del Proyecto",
   "nav.files": "Archivos",
   "nav.scripts": "Scripts",
@@ -27,5 +28,9 @@
   "settings.theme": "Tema",
   "settings.theme.light": "Claro",
   "settings.theme.night": "Noche",
-  "settings.locale": "Idioma"
+  "settings.locale": "Idioma",
+  "object.saveTween": "Guardar Tween",
+  "object.editTween": "Editar",
+  "object.cancelEdit": "Cancelar",
+  "object.deleteTweenConfirm": "¿Eliminar el tween \"{id}\"?"
 }

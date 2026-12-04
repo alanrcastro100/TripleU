@@ -175,6 +175,7 @@ Every `.u3scene.json` defines a reusable node subtree. It can be loaded as a top
 - **Deterministic IDs on instancing:** Instanced child IDs are deterministically prefixed as `${instanceNode.id}/${child.id}`.
 - **Editor namespace:** Any `"editor": { ... }` object on a node is ignored by `@tripleu/runtime` and preserved verbatim on Editor save.
 - **Collider config:** Optional `collider` on `Entity` nodes (`{ shape: "box" | "circle", width?, height?, radius?, isTrigger, isStatic?, layer, mask }`), where `isStatic` defaults to `false` (immovable solid when `true`).
+- **Animation & Tween config (v0.5):** Optional `spritesheet` (`{ cellWidth, cellHeight, margin?, spacing?, columns? }`), `clips` (`{ name, frames, row?, fps, mode: "loop" | "reset" | "stopAtLast" | "reverse" }[]`), and `defaultClip` on `EntitySprite` nodes; optional `tweens` (`{ id, property, from?, to, durationSec?, durationTicks?, delaySec?, easing?: "linear" | "easeIn" | "easeOut" | "easeInOut" | "quartIn" | "quartOut" | "bounce", loop?, autoplay? }[]`) on any `Entity` node.
 - **Validation:** `@tripleu/runtime` validates `.u3proj` and `.u3scene.json` with a zero-dependency typed validator, throwing `SchemaValidationError` with exact JSON path details on malformed input.
 
 ---

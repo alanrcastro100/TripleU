@@ -1,4 +1,25 @@
 export {
+  AnimationSystem,
+  computeFrameRect,
+  evaluateEasing,
+} from "./animation/AnimationSystem.js";
+export type {
+  ActiveTween,
+  AnimFinishedEventPayload,
+  AnimFrameEventPayload,
+  AnimPlaybackMode,
+  EasingName,
+  FrameRect,
+  SpriteAnimClip,
+  SpriteAnimPlaybackState,
+  SpritesheetConfig,
+  TweenConfig,
+  TweenFinishedEventPayload,
+  TweenLoopMode,
+  TweenProperty,
+} from "./animation/types.js";
+
+export {
   AudioManager,
   DEFAULT_AUDIO_BUSES,
   UnknownAudioBusError,

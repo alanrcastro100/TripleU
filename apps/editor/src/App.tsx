@@ -2,6 +2,7 @@ import {
   AppstoreOutlined,
   CodeOutlined,
   FolderOutlined,
+  PictureOutlined,
   PlayCircleOutlined,
   RedoOutlined,
   SaveOutlined,
@@ -30,6 +31,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FileManagerPanel } from "./components/FileManagerPanel.js";
 import { HierarchyPanel } from "./components/HierarchyPanel.js";
 import { InspectorPanel } from "./components/InspectorPanel.js";
+import { ObjectEditorPanel } from "./components/ObjectEditorPanel.js";
 import { PlayInEditorPanel } from "./components/PlayInEditorPanel.js";
 import { ProjectDetailsPanel } from "./components/ProjectDetailsPanel.js";
 import { SceneViewport } from "./components/SceneViewport.js";
@@ -50,6 +52,15 @@ import { ProjectPersistence } from "./core/ProjectPersistence.js";
 import type { ScriptDiagnostic } from "./core/ScriptCompiler.js";
 import { ScriptManagerService } from "./core/ScriptManagerService.js";
 import { generateAssetsGenTs } from "./core/assets-gen.js";
+import {
+  createDeleteAnimClipCommand,
+  createDeleteTweenCommand,
+  createSetDefaultClipCommand,
+  createSetNineSliceCommand,
+  createSetSpritesheetCommand,
+  createUpsertAnimClipCommand,
+  createUpsertTweenCommand,
+} from "./core/object-editor.js";
 import {
   createAddNodeCommand,
   createAttachScriptCommand,
@@ -85,7 +96,7 @@ import { HEADING_FONT_FAMILY, getAntdTheme } from "./theme/themes.js";
 const { Header, Content } = Layout;
 const { Text } = Typography;
 
-type ActiveTab = "scene" | "files" | "scripts" | "project";
+type ActiveTab = "scene" | "object" | "files" | "scripts" | "project";
 const SETTINGS_STORAGE_KEY = "tripleu.editor.settings.v1";
 
 function loadInitialSettings(): EditorSettings {
@@ -414,6 +425,11 @@ export function App() {
                       label: i18n.t("nav.sceneEditor"),
                     },
                     {
+                      key: "object",
+                      icon: <PictureOutlined />,
+                      label: i18n.t("nav.objectEditor"),
+                    },
+                    {
                       key: "files",
                       icon: <FolderOutlined />,
                       label: i18n.t("nav.files"),
@@ -686,6 +702,50 @@ export function App() {
                       />
                     </Splitter.Panel>
                   </Splitter>
+                ) : activeTab === "object" ? (
+                  <ObjectEditorPanel
+                    i18n={i18n}
+                    manifest={docState.manifest}
+                    scene={activeScene}
+                    selectedNodeId={selectedLocalNodeId}
+                    onSelectNode={(id) =>
+                      setSelection(id ? { kind: "node", nodeId: id } : null)
+                    }
+                    onUpdateNode={(nodeId, patch, label) =>
+                      doc.execute(
+                        createUpdateNodeCommand(docState.activeSceneId, nodeId, patch, label),
+                      )
+                    }
+                    onSetSpritesheet={(nodeId, sheet) =>
+                      doc.execute(
+                        createSetSpritesheetCommand(docState.activeSceneId, nodeId, sheet),
+                      )
+                    }
+                    onUpsertClip={(nodeId, clip) =>
+                      doc.execute(
+                        createUpsertAnimClipCommand(docState.activeSceneId, nodeId, clip),
+                      )
+                    }
+                    onDeleteClip={(nodeId, clipName) =>
+                      doc.execute(
+                        createDeleteAnimClipCommand(docState.activeSceneId, nodeId, clipName),
+                      )
+                    }
+                    onSetDefaultClip={(nodeId, clipName) =>
+                      doc.execute(
+                        createSetDefaultClipCommand(docState.activeSceneId, nodeId, clipName),
+                      )
+                    }
+                    onSetNineSlice={(nodeId, ns) =>
+                      doc.execute(createSetNineSliceCommand(docState.activeSceneId, nodeId, ns))
+                    }
+                    onUpsertTween={(nodeId, tw) =>
+                      doc.execute(createUpsertTweenCommand(docState.activeSceneId, nodeId, tw))
+                    }
+                    onDeleteTween={(nodeId, twId) =>
+                      doc.execute(createDeleteTweenCommand(docState.activeSceneId, nodeId, twId))
+                    }
+                  />
                 ) : activeTab === "files" && assetService ? (
                   <div style={{ overflow: "auto", height: "100%" }}>
                     <FileManagerPanel

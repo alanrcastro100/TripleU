@@ -120,11 +120,13 @@ export class SnapshotBuilder {
           throw new MissingAssetError("", `EntitySprite "${node.id}" has empty assetId`);
         }
         const base = this.buildBase(node, node.alpha, node.tint);
+        const anim = node.getRenderAnimState();
         const item: SpriteRenderItem = Object.freeze({
           ...base,
           kind: "sprite",
           assetId: node.assetId,
           ...(node.nineSlice ? { nineSlice: Object.freeze({ ...node.nineSlice }) } : {}),
+          ...(anim ? { anim } : {}),
         });
         entries.push({ item, order: order++ });
       } else if (node instanceof EntityTilingSprite) {

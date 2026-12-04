@@ -1,3 +1,4 @@
+import type { ActiveTween, TweenConfig } from "../animation/types.js";
 import { Node, type RenderSpace } from "./Node.js";
 import {
   Transform2D,
@@ -26,6 +27,7 @@ export class Entity extends Node {
   visible = true;
   space: RenderSpace | null = null;
   collider: ColliderConfig | null = null;
+  readonly tweens: ActiveTween[] = [];
 
   private _worldMatrix: Matrix2D | null = null;
   private _worldTransform: WorldTransform2D | null = null;
@@ -71,6 +73,65 @@ export class Entity extends Node {
     const world = decomposeMatrix2D(this.getWorldMatrix());
     this._worldTransform = world;
     return world;
+  }
+
+  addTween(config: TweenConfig): ActiveTween {
+    if (!config.id || config.id.length === 0) {
+      throw new RangeError("Tween id must be a non-empty string");
+    }
+    const durationTicks = config.durationTicks ?? null;
+    const durationSec = config.durationSec ?? 1;
+    const delaySec = config.delaySec ?? 0;
+    if (!Number.isFinite(delaySec) || delaySec < 0) {
+      throw new RangeError(
+        `Tween "${config.id}" delaySec must be >= 0, received ${String(delaySec)}`,
+      );
+    }
+    if (durationTicks !== null) {
+      if (!Number.isInteger(durationTicks) || durationTicks < 1) {
+        throw new RangeError(
+          `Tween "${config.id}" durationTicks must be an integer >= 1, received ${String(durationTicks)}`,
+        );
+      }
+    } else if (!Number.isFinite(durationSec) || durationSec <= 0) {
+      throw new RangeError(
+        `Tween "${config.id}" durationSec must be > 0, received ${String(durationSec)}`,
+      );
+    }
+
+    // Replace existing tween with same ID if present
+    this.stopTween(config.id);
+
+    const active: ActiveTween = {
+      id: config.id,
+      property: config.property,
+      from: config.from ?? 0,
+      to: config.to,
+      durationSec,
+      durationTicks,
+      delaySec,
+      easing: config.easing ?? "linear",
+      loop: config.loop ?? "once",
+      elapsedDelaySec: 0,
+      elapsedSec: 0,
+      elapsedTicks: 0,
+      direction: 1,
+      playing: config.autoplay !== false,
+      initializedFrom: config.from !== undefined,
+    };
+    this.tweens.push(active);
+    return active;
+  }
+
+  stopTween(id: string): boolean {
+    const idx = this.tweens.findIndex((t) => t.id === id);
+    if (idx === -1) return false;
+    this.tweens.splice(idx, 1);
+    return true;
+  }
+
+  clearTweens(): void {
+    this.tweens.length = 0;
   }
 
   markTransformDirty(): void {

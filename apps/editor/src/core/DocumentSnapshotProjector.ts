@@ -1,11 +1,13 @@
 import {
   CyclicSceneInstanceError,
   composeLocalMatrix,
+  computeFrameRect,
   decomposeMatrix2D,
   expandSceneInstance,
   multiplyMatrix2D,
   type Matrix2D,
   type ProjectManifest,
+  type RenderAnimState,
   type RenderCamera,
   type RenderItem,
   type RenderItemBase,
@@ -164,11 +166,27 @@ export function projectSceneToSnapshot(
         tint: node.tint ?? 0xffffff,
         visible: true,
       };
+      let anim: RenderAnimState | undefined;
+      if (node.spritesheet && node.clips && node.clips.length > 0) {
+        const clip =
+          (node.defaultClip
+            ? node.clips.find((c) => c.name === node.defaultClip)
+            : undefined) ?? node.clips[0];
+        if (clip && clip.frames.length > 0) {
+          const frame = clip.frames[0]!;
+          anim = Object.freeze({
+            clip: clip.name,
+            frame,
+            frameRect: computeFrameRect(node.spritesheet, frame, clip.row),
+          });
+        }
+      }
       const item: SpriteRenderItem = Object.freeze({
         ...base,
         kind: "sprite",
         assetId: hasTexture ? rawId : MISSING_TEXTURE_ASSET_ID,
         ...(node.nineSlice ? { nineSlice: Object.freeze({ ...node.nineSlice }) } : {}),
+        ...(anim ? { anim } : {}),
       });
       entries.push({ item, order: order++ });
     } else if (node.type === "EntityTilingSprite" && worldMatrix && tf) {

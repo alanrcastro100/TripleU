@@ -1,3 +1,4 @@
+import { AnimationSystem } from "./animation/AnimationSystem.js";
 import { AudioManager } from "./audio/AudioManager.js";
 import { EventBus, type Unsubscribe } from "./core/EventBus.js";
 import { TickRateManager, type TickStepInfo } from "./core/TickRateManager.js";
@@ -51,6 +52,7 @@ export class Engine {
   readonly timers: TimerManager;
   readonly input: InputManager;
   readonly audio: AudioManager;
+  readonly animation: AnimationSystem;
   readonly scriptHost: ScriptHost;
 
   private readonly manifest: ProjectManifest;
@@ -80,6 +82,7 @@ export class Engine {
     this.events = new EventBus();
     this.timers = new TimerManager();
     this.input = new InputManager();
+    this.animation = new AnimationSystem(this.events);
     this.snapshotBuilder = new SnapshotBuilder(options.manifest.settings.viewport);
 
     const audioBackend = options.audioBackend ?? new NullAudioBackend();
@@ -309,7 +312,8 @@ export class Engine {
       this.events.emit(`physics:${ev.type}`, ev);
     }
 
-    // Phase 6: Animation Step (hook for v0.5 AnimationSystem)
+    // Phase 6: Animation Step
+    this.animation.step(this._currentScene, info.dt, info.tick);
 
     // Phase 7: Destroy Flush
     if (this.pendingDestroys.length > 0) {

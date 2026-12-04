@@ -1,3 +1,8 @@
+import type {
+  SpriteAnimClip,
+  SpritesheetConfig,
+  TweenConfig,
+} from "../animation/types.js";
 import type { ViewportConfig } from "../render/SnapshotBuilder.js";
 import { Camera } from "../scene/Camera.js";
 import { CoreSys } from "../scene/CoreSys.js";
@@ -97,6 +102,10 @@ export interface SerializedNode {
   readonly tint?: number;
   readonly alpha?: number;
   readonly nineSlice?: NineSliceConfig;
+  readonly spritesheet?: SpritesheetConfig;
+  readonly clips?: readonly SpriteAnimClip[];
+  readonly defaultClip?: string;
+  readonly tweens?: readonly TweenConfig[];
   readonly width?: number;
   readonly height?: number;
   readonly tilePositionX?: number;
@@ -419,6 +428,64 @@ function validateSerializedNode(raw: unknown, path: string): SerializedNode {
       }
     }
   }
+  if (raw.spritesheet !== undefined) {
+    if (!isRecord(raw.spritesheet)) {
+      throw new SchemaValidationError(`${path}.spritesheet`, "expected object");
+    }
+    const cw = expectFiniteNumber(raw.spritesheet.cellWidth, `${path}.spritesheet.cellWidth`);
+    const ch = expectFiniteNumber(raw.spritesheet.cellHeight, `${path}.spritesheet.cellHeight`);
+    if (cw <= 0 || ch <= 0) {
+      throw new SchemaValidationError(`${path}.spritesheet`, "cellWidth and cellHeight must be > 0");
+    }
+  }
+  if (raw.clips !== undefined) {
+    if (!Array.isArray(raw.clips)) {
+      throw new SchemaValidationError(`${path}.clips`, "expected array");
+    }
+    raw.clips.forEach((clip, idx) => {
+      const cp = `${path}.clips[${idx}]`;
+      if (!isRecord(clip)) throw new SchemaValidationError(cp, "expected object");
+      expectString(clip.name, `${cp}.name`);
+      if (!Array.isArray(clip.frames) || clip.frames.length === 0) {
+        throw new SchemaValidationError(`${cp}.frames`, "expected non-empty array");
+      }
+      const fps = expectFiniteNumber(clip.fps, `${cp}.fps`);
+      if (fps <= 0) throw new SchemaValidationError(`${cp}.fps`, "must be > 0");
+      const mode = expectString(clip.mode, `${cp}.mode`);
+      if (mode !== "loop" && mode !== "reset" && mode !== "stopAtLast" && mode !== "reverse") {
+        throw new SchemaValidationError(`${cp}.mode`, `invalid playback mode "${mode}"`);
+      }
+    });
+  }
+  if (raw.tweens !== undefined) {
+    if (!Array.isArray(raw.tweens)) {
+      throw new SchemaValidationError(`${path}.tweens`, "expected array");
+    }
+    raw.tweens.forEach((tw, idx) => {
+      const tp = `${path}.tweens[${idx}]`;
+      if (!isRecord(tw)) throw new SchemaValidationError(tp, "expected object");
+      expectString(tw.id, `${tp}.id`);
+      expectString(tw.property, `${tp}.property`);
+      expectFiniteNumber(tw.to, `${tp}.to`);
+      if (tw.delaySec !== undefined) {
+        const delay = expectFiniteNumber(tw.delaySec, `${tp}.delaySec`);
+        if (delay < 0) {
+          throw new SchemaValidationError(`${tp}.delaySec`, "must be >= 0");
+        }
+      }
+      if (tw.durationTicks !== undefined) {
+        const dticks = expectFiniteNumber(tw.durationTicks, `${tp}.durationTicks`);
+        if (!Number.isInteger(dticks) || dticks < 1) {
+          throw new SchemaValidationError(`${tp}.durationTicks`, "must be integer >= 1");
+        }
+      } else if (tw.durationSec !== undefined) {
+        const dsec = expectFiniteNumber(tw.durationSec, `${tp}.durationSec`);
+        if (dsec <= 0) {
+          throw new SchemaValidationError(`${tp}.durationSec`, "must be > 0");
+        }
+      }
+    });
+  }
   if (raw.children !== undefined) {
     if (!Array.isArray(raw.children)) {
       throw new SchemaValidationError(`${path}.children`, "expected array");
@@ -471,6 +538,11 @@ function hydrateEntityFields(entity: Entity, data: SerializedNode): void {
   if (data.visible !== undefined) entity.visible = data.visible;
   if (data.space !== undefined) entity.space = data.space;
   if (data.collider !== undefined) entity.collider = { ...data.collider };
+  if (data.tweens) {
+    for (const tw of data.tweens) {
+      entity.addTween(tw);
+    }
+  }
 }
 
 function instantiateNode(data: SerializedNode, ctx: SceneBuildContext): Node {
@@ -497,6 +569,18 @@ function instantiateNode(data: SerializedNode, ctx: SceneBuildContext): Node {
       if (data.tint !== undefined) s.tint = data.tint;
       if (data.alpha !== undefined) s.alpha = data.alpha;
       if (data.nineSlice !== undefined) s.nineSlice = { ...data.nineSlice };
+      if (data.spritesheet !== undefined) s.spritesheet = { ...data.spritesheet };
+      if (data.clips) {
+        for (const clip of data.clips) {
+          s.defineClip(clip);
+        }
+      }
+      if (data.defaultClip !== undefined) {
+        s.defaultClip = data.defaultClip;
+        if (s.clips.has(data.defaultClip)) {
+          s.playAnim(data.defaultClip);
+        }
+      }
       node = s;
       break;
     }
