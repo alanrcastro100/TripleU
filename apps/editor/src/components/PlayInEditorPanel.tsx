@@ -10,7 +10,11 @@ import { AssetRenderManager } from "@tripleu/renderer-pixi";
 import type { ProjectManifest, SceneDocument, ScriptConstructor } from "@tripleu/runtime";
 import { Alert, Button, Space, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { PlaySession, type PlayConsoleEntry } from "../core/PlaySession.js";
+import {
+  PlaySession,
+  resolvePlayPhysicsAdapter,
+  type PlayConsoleEntry,
+} from "../core/PlaySession.js";
 import type { EditorI18n } from "../i18n/i18n.js";
 
 const { Text } = Typography;
@@ -56,57 +60,62 @@ export function PlayInEditorPanel({
       buses: manifest.settings.audio?.buses,
     });
 
-    const session = new PlaySession({
-      manifest,
-      scenes,
-      entrySceneId,
-      scripts,
-      audioBackend,
-      onSnapshot: (prev, curr, alpha) => {
-        try {
-          renderer.render(prev, curr, alpha);
-        } catch {
-          // Ignore missing textures during play preview
-        }
-      },
-      onConsole: (entry) => {
-        setConsoleLines((prev) => [...prev.slice(-199), entry]);
-      },
-      onError: () => {
-        setPaused(true);
-      },
-    });
-    sessionRef.current = session;
-
-    const onKeyDown = (e: KeyboardEvent) => session.engine.input.pushKeyDown(e.code);
-    const onKeyUp = (e: KeyboardEvent) => session.engine.input.pushKeyUp(e.code);
+    const onKeyDown = (e: KeyboardEvent) => sessionRef.current?.engine.input.pushKeyDown(e.code);
+    const onKeyUp = (e: KeyboardEvent) => sessionRef.current?.engine.input.pushKeyUp(e.code);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
 
-    void renderer.init().then(() => {
-      if (disposed) {
-        renderer.dispose();
-        return;
-      }
-      session.stepSingleTick();
+    void Promise.all([renderer.init(), resolvePlayPhysicsAdapter(manifest)]).then(
+      ([, physicsAdapter]) => {
+        if (disposed) {
+          physicsAdapter.dispose();
+          renderer.dispose();
+          audioBackend.dispose();
+          return;
+        }
 
-      let last = performance.now();
-      const tickLoop = (now: number) => {
-        if (disposed) return;
-        const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
-        last = now;
-        session.advanceFrame(dt);
+        const session = new PlaySession({
+          manifest,
+          scenes,
+          entrySceneId,
+          scripts,
+          audioBackend,
+          physicsAdapter,
+          onSnapshot: (prev, curr, alpha) => {
+            try {
+              renderer.render(prev, curr, alpha);
+            } catch {
+              // Ignore missing textures during play preview
+            }
+          },
+          onConsole: (entry) => {
+            setConsoleLines((prev) => [...prev.slice(-199), entry]);
+          },
+          onError: () => {
+            setPaused(true);
+          },
+        });
+        sessionRef.current = session;
+        session.stepSingleTick();
+
+        let last = performance.now();
+        const tickLoop = (now: number) => {
+          if (disposed) return;
+          const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
+          last = now;
+          session.advanceFrame(dt);
+          rafId = requestAnimationFrame(tickLoop);
+        };
         rafId = requestAnimationFrame(tickLoop);
-      };
-      rafId = requestAnimationFrame(tickLoop);
-    });
+      },
+    );
 
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
-      session.dispose();
+      sessionRef.current?.dispose();
       renderer.dispose();
       sessionRef.current = null;
     };

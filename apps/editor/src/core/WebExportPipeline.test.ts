@@ -75,6 +75,11 @@ describe("WebExportPipeline", () => {
     expect(jsSimple).toContain("SimplePhysicsAdapter");
     expect(jsSimple).not.toContain("rapier");
 
+    const jsRapier = generateWebBootstrapJs(makeManifest("rapier"));
+    expect(jsRapier).toContain("@tripleu/physics-rapier");
+    expect(jsRapier).toContain("await RapierPhysicsAdapter.create()");
+    expect(jsRapier).not.toContain("SimplePhysicsAdapter");
+
     const html = generateWebIndexHtml(makeManifest("simple"));
     expect(html).toContain("touch-action: none");
     expect(html).toContain("viewport-fit=cover");

@@ -14,6 +14,7 @@
     "@ant-design/icons": "^5.6.1",
     "@tauri-apps/api": "^2.2.0",
     "@tripleu/audio-webaudio": "workspace:*",
+    "@tripleu/physics-rapier": "workspace:*",
     "@tripleu/renderer-pixi": "workspace:*",
     "@tripleu/runtime": "workspace:*",
     "antd": "^5.24.0",

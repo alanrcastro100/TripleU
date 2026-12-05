@@ -38,6 +38,9 @@ importers:
       '@tripleu/audio-webaudio':
         specifier: workspace:*
         version: link:../../packages/audio-webaudio
+      '@tripleu/physics-rapier':
+        specifier: workspace:*
+        version: link:../../packages/physics-rapier
       '@tripleu/renderer-pixi':
         specifier: workspace:*
         version: link:../../packages/renderer-pixi
@@ -91,6 +94,15 @@ importers:
 
   packages/audio-webaudio:
     dependencies:
+      '@tripleu/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+
+  packages/physics-rapier:
+    dependencies:
+      '@dimforge/rapier2d-compat':
+        specifier: ^0.14.0
+        version: 0.14.0
       '@tripleu/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -228,6 +240,9 @@ packages:
   '@babel/types@7.29.17':
     resolution: {integrity: sha512-kzo3lZUbI0gARA4QvhmOTH/aws2SrZ880ECQRIjPPSrdfBM0bZCkj1U7UN2fB0GNeXayqCiLVXa2+1jAhn377Q==}
     engines: {node: '>=6.9.0'}
+
+  '@dimforge/rapier2d-compat@0.14.0':
+    resolution: {integrity: sha512-sljQVPstRS63hVLnVNphsZUjH51TZoptVM0XlglKAdZ8CT+kWnmA6olwjkF7omPWYrlKMd/nHORxOUdJDOSoAQ==}
 
   '@emotion/hash@0.8.0':
     resolution: {integrity: sha512-kBJtf7PH6aWwZ6fka3zQ0p6SBYzx4fl1LoZXE2RrnYST9Xljm7WfKJrU4g/Xr3Beg72MLrp1AWNUmuYJTL7Cow==}
@@ -2075,6 +2090,8 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.17
       '@babel/helper-validator-identifier': 7.29.17
+
+  '@dimforge/rapier2d-compat@0.14.0': {}
 
   '@emotion/hash@0.8.0': {}
 

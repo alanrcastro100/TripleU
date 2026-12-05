@@ -1,8 +1,11 @@
 import {
   Engine,
+  NullPhysicsAdapter,
+  SimplePhysicsAdapter,
   parseProjectManifest,
   parseSceneDocument,
   type AudioBackend,
+  type PhysicsAdapter,
   type ProjectManifest,
   type RenderSnapshot,
   type SceneDocument,
@@ -21,6 +24,7 @@ export interface PlaySessionOptions {
   readonly entrySceneId: string;
   readonly scripts: Readonly<Record<string, ScriptConstructor>>;
   readonly audioBackend?: AudioBackend;
+  readonly physicsAdapter?: PhysicsAdapter;
   readonly onSnapshot?: (
     prev: RenderSnapshot | null,
     curr: RenderSnapshot,
@@ -63,6 +67,7 @@ export class PlaySession {
       scenes: clonedScenes,
       scripts: options.scripts,
       ...(options.audioBackend ? { audioBackend: options.audioBackend } : {}),
+      ...(options.physicsAdapter ? { physicsAdapter: options.physicsAdapter } : {}),
       logger: (...args: unknown[]) => {
         const message = args
           .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
@@ -151,4 +156,18 @@ export class PlaySession {
     });
     this.onErrorCb?.(error);
   }
+}
+
+export async function resolvePlayPhysicsAdapter(
+  manifest: ProjectManifest,
+): Promise<PhysicsAdapter> {
+  const kind = manifest.settings.physics.adapter;
+  if (kind === "rapier") {
+    const { RapierPhysicsAdapter } = await import("@tripleu/physics-rapier");
+    return RapierPhysicsAdapter.create();
+  }
+  if (kind === "simple") {
+    return new SimplePhysicsAdapter();
+  }
+  return new NullPhysicsAdapter();
 }

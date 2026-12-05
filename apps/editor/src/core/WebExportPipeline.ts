@@ -20,6 +20,7 @@ export interface WebExportOptions {
     readonly runtime?: string;
     readonly renderer?: string;
     readonly audio?: string;
+    readonly physicsRapier?: string;
   };
 }
 
@@ -105,19 +106,32 @@ export function generateWebBootstrapJs(
   const runtimeSpec = options?.runtimeImportSpecifiers?.runtime ?? "@tripleu/runtime";
   const rendererSpec = options?.runtimeImportSpecifiers?.renderer ?? "@tripleu/renderer-pixi";
   const audioSpec = options?.runtimeImportSpecifiers?.audio ?? "@tripleu/audio-webaudio";
+  const rapierSpec =
+    options?.runtimeImportSpecifiers?.physicsRapier ?? "@tripleu/physics-rapier";
   const physicsAdapter = manifest.settings.physics.adapter;
 
   const runtimeImports = [
     "Engine",
     "parseProjectManifest",
     "parseSceneDocument",
-    physicsAdapter === "simple" ? "SimplePhysicsAdapter" : "NullPhysicsAdapter",
+    ...(physicsAdapter === "simple"
+      ? ["SimplePhysicsAdapter"]
+      : physicsAdapter === "none"
+        ? ["NullPhysicsAdapter"]
+        : []),
   ];
 
+  const rapierImportLine =
+    physicsAdapter === "rapier"
+      ? `import { RapierPhysicsAdapter } from "${rapierSpec}";\n`
+      : "";
+
   const physicsInit =
-    physicsAdapter === "simple"
-      ? "new SimplePhysicsAdapter()"
-      : "new NullPhysicsAdapter()";
+    physicsAdapter === "rapier"
+      ? "await RapierPhysicsAdapter.create()"
+      : physicsAdapter === "simple"
+        ? "new SimplePhysicsAdapter()"
+        : "new NullPhysicsAdapter()";
 
   const scriptsImport = options?.hasScriptsBundle
     ? `import { scripts } from "./scripts.bundle.js";\n`
@@ -127,7 +141,7 @@ export function generateWebBootstrapJs(
 import { ${runtimeImports.join(", ")} } from "${runtimeSpec}";
 import { AssetRenderManager } from "${rendererSpec}";
 import { WebAudioBackend } from "${audioSpec}";
-${scriptsImport}
+${rapierImportLine}${scriptsImport}
 async function loadJson(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(\`Failed to load \${url}: \${res.status}\`);
@@ -234,12 +248,6 @@ export async function exportWebBundle(
   const files: ExportedFileRecord[] = [];
   const warnings: string[] = [];
 
-  if (manifest.settings.physics.adapter === "rapier") {
-    warnings.push(
-      "Rapier physics adapter ships in v0.7; falling back to NullPhysicsAdapter in v0.6 web export.",
-    );
-  }
-
   const writeTextFile = async (relPath: string, content: string): Promise<void> => {
     const target = joinPath(outDir, relPath);
     await fs.mkdir(dirName(target));
@@ -308,7 +316,7 @@ export async function exportWebBundle(
     files,
     totalBytes,
     physicsAdapter: manifest.settings.physics.adapter,
-    rapierExcluded: true,
+    rapierExcluded: manifest.settings.physics.adapter !== "rapier",
     warnings,
   };
 }
