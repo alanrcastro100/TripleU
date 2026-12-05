@@ -20,6 +20,7 @@ import {
   Alert,
   Button,
   ConfigProvider,
+  Dropdown,
   Layout,
   List,
   Menu,
@@ -69,7 +70,11 @@ import {
   createUpsertSoundStateCommand,
   createUpsertTweenCommand,
 } from "./core/object-editor.js";
-import { exportWebBundle, type WebExportResult } from "./core/WebExportPipeline.js";
+import {
+  exportDesktopBundle,
+  type DesktopExportTarget,
+} from "./core/DesktopExportPipeline.js";
+import { exportWebBundle, type ExportedFileRecord } from "./core/WebExportPipeline.js";
 import {
   createAddNodeCommand,
   createAttachScriptCommand,
@@ -135,7 +140,13 @@ export function App() {
   const [scriptsStale, setScriptsStale] = useState(false);
   const [diagnostics, setDiagnostics] = useState<readonly ScriptDiagnostic[]>([]);
   const [compiledScripts] = useState<Readonly<Record<string, ScriptConstructor>>>({});
-  const [exportResult, setExportResult] = useState<WebExportResult | null>(null);
+  const [exportResult, setExportResult] = useState<{
+    readonly outDir: string;
+    readonly files: readonly ExportedFileRecord[];
+    readonly totalBytes: number;
+    readonly rapierExcluded: boolean;
+    readonly warnings: readonly string[];
+  } | null>(null);
   const nodeSeqRef = useRef(1);
 
   const i18n = useMemo(
@@ -245,6 +256,22 @@ export function App() {
         projectDir: docState.projectDir,
         manifest: docState.manifest,
         scenes: docState.scenes,
+      });
+      setExportResult(result);
+    } catch (err) {
+      void message.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportDesktop = async (target: DesktopExportTarget) => {
+    if (!doc || !docState) return;
+    try {
+      const result = await exportDesktopBundle({
+        fs: fsRef.current,
+        projectDir: docState.projectDir,
+        manifest: docState.manifest,
+        scenes: docState.scenes,
+        target,
       });
       setExportResult(result);
     } catch (err) {
@@ -501,12 +528,31 @@ export function App() {
                   disabled={!doc.canRedo}
                   onClick={() => doc.redo()}
                 />
-                <Button
-                  icon={<ExportOutlined />}
-                  onClick={() => void handleExportWeb()}
+                <Dropdown
+                  menu={{
+                    items: [
+                      {
+                        key: "web",
+                        label: i18n.t("export.target.web"),
+                        onClick: () => void handleExportWeb(),
+                      },
+                      {
+                        key: "desktop",
+                        label: i18n.t("export.target.desktop"),
+                        onClick: () => void handleExportDesktop("desktop-installer"),
+                      },
+                      {
+                        key: "steam",
+                        label: i18n.t("export.target.steam"),
+                        onClick: () => void handleExportDesktop("steam-portable"),
+                      },
+                    ],
+                  }}
                 >
-                  {i18n.t("export.webButton")}
-                </Button>
+                  <Button icon={<ExportOutlined />}>
+                    {i18n.t("export.webButton")}
+                  </Button>
+                </Dropdown>
                 <Button
                   type="primary"
                   icon={<PlayCircleOutlined />}

@@ -37,6 +37,9 @@
   "object.audio.addState": "Agregar Estado",
   "object.audio.saveState": "Guardar Estado",
   "object.audio.deleteStateConfirm": "¿Eliminar estado de audio \"{name}\"?",
-  "export.webButton": "Exportar Web",
-  "export.modalTitle": "Exportación Web Completa (dist/web/)"
+  "export.webButton": "Exportar",
+  "export.target.web": "Paquete Web (dist/web/)",
+  "export.target.desktop": "Instalador Escritorio (Tauri v2)",
+  "export.target.steam": "Carpeta Portable Steam",
+  "export.modalTitle": "Exportación Completa"
 }
