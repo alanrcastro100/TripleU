@@ -45,9 +45,10 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createPreviewState,
+  parseFramesSpec,
   stepPreviewState,
   type PreviewPlaybackState,
 } from "../core/object-editor.js";
@@ -60,6 +61,7 @@ export interface ObjectEditorPanelProps {
   readonly i18n: EditorI18n;
   readonly manifest: ProjectManifest;
   readonly scene: SceneDocument;
+  readonly assetUrls?: Readonly<Record<string, string>>;
   readonly selectedNodeId: string | null;
   readonly onSelectNode: (nodeId: string | null) => void;
   readonly onUpdateNode: (nodeId: string, patch: Partial<SerializedNode>, label?: string) => void;
@@ -186,6 +188,17 @@ const EASING_OPTIONS: readonly { readonly value: EasingName; readonly label: str
   { value: "bounce", label: "Bounce" },
 ];
 const LOOP_MODES: readonly TweenLoopMode[] = ["once", "loop", "pingPong"];
+const RAD_TO_DEG = 180 / Math.PI;
+const DEG_TO_RAD = Math.PI / 180;
+
+function roundDisplay(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function stripAssetPrefix(key: string): string {
+  return key.replace(/^(textures|audio|fonts|scenes|scripts)\./, "");
+}
+
 const ANIM_MODES: readonly AnimPlaybackMode[] = ["loop", "reset", "stopAtLast", "reverse"];
 
 function collectEditableNodes(root: SerializedNode, out: SerializedNode[] = []): SerializedNode[] {
@@ -216,10 +229,128 @@ function EasingCurvePreview({ easing }: { readonly easing: EasingName }) {
   );
 }
 
+function SpriteFramePreview({
+  imageUrl,
+  frameRect,
+  frameLabel,
+  pixelArt,
+}: {
+  readonly imageUrl?: string;
+  readonly frameRect: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
+  readonly frameLabel: string;
+  readonly pixelArt: boolean;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [loadedImg, setLoadedImg] = useState<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    if (!imageUrl) {
+      setLoadedImg(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) setLoadedImg(img);
+    };
+    img.onerror = () => {
+      if (!cancelled) setLoadedImg(null);
+    };
+    img.src = imageUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [imageUrl]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const cw = canvas.width;
+    const ch = canvas.height;
+    ctx.clearRect(0, 0, cw, ch);
+
+    // Subtle dark checkerboard background so transparent sprites are easy to read
+    const tile = 10;
+    for (let y = 0; y < ch; y += tile) {
+      for (let x = 0; x < cw; x += tile) {
+        ctx.fillStyle = ((x / tile + y / tile) & 1) === 0 ? "#0f172a" : "#1e293b";
+        ctx.fillRect(x, y, tile, tile);
+      }
+    }
+
+    if (loadedImg && frameRect.w > 0 && frameRect.h > 0) {
+      const pad = 12;
+      const maxW = cw - pad * 2;
+      const maxH = ch - pad * 2;
+      const scale = Math.min(maxW / frameRect.w, maxH / frameRect.h);
+      const dw = frameRect.w * scale;
+      const dh = frameRect.h * scale;
+      const dx = (cw - dw) / 2;
+      const dy = (ch - dh) / 2;
+
+      ctx.imageSmoothingEnabled = !pixelArt;
+      ctx.drawImage(
+        loadedImg,
+        frameRect.x,
+        frameRect.y,
+        frameRect.w,
+        frameRect.h,
+        dx,
+        dy,
+        dw,
+        dh,
+      );
+      ctx.strokeStyle = "rgba(96,165,250,0.45)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(dx, dy, dw, dh);
+    } else {
+      ctx.fillStyle = "rgba(59,130,246,0.2)";
+      ctx.strokeStyle = "#60a5fa";
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(45, 24, cw - 90, ch - 48);
+      ctx.strokeRect(45, 24, cw - 90, ch - 48);
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "14px Lato, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(frameLabel, cw / 2, ch / 2 - 8);
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "11px Lato, sans-serif";
+      ctx.fillText("No texture loaded", cw / 2, ch / 2 + 12);
+    }
+
+    // Small frame pill in top-left corner
+    ctx.fillStyle = "rgba(15,23,42,0.75)";
+    ctx.fillRect(6, 6, 78, 20);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "11px monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(frameLabel, 11, 16);
+  }, [loadedImg, frameRect, frameLabel, pixelArt]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={240}
+      height={140}
+      style={{
+        display: "block",
+        borderRadius: 6,
+        border: "1px solid rgba(148,163,184,0.3)",
+      }}
+    />
+  );
+}
+
 export function ObjectEditorPanel({
   i18n,
   manifest,
   scene,
+  assetUrls,
   selectedNodeId,
   onSelectNode,
   onUpdateNode,
@@ -246,6 +377,7 @@ export function ObjectEditorPanel({
   const [previewClipName, setPreviewClipName] = useState<string | null>(null);
   const [previewRunning, setPreviewRunning] = useState(false);
   const [previewState, setPreviewState] = useState<PreviewPlaybackState | null>(null);
+  const [editingClipName, setEditingClipName] = useState<string | null>(null);
   const [editingTweenId, setEditingTweenId] = useState<string | null>(null);
   const [editingSoundState, setEditingSoundState] = useState<string | null>(null);
 
@@ -294,6 +426,7 @@ export function ObjectEditorPanel({
   }, [activeNode, previewClipName]);
 
   useEffect(() => {
+    setEditingClipName(null);
     setEditingTweenId(null);
     setEditingSoundState(null);
     if (activeNode?.spritesheet && activeClip) {
@@ -325,10 +458,10 @@ export function ObjectEditorPanel({
 
   const fontOptions = Object.entries(manifest.assets)
     .filter(([, a]) => a.type === "font" || a.type === "bitmapFont")
-    .map(([id, a]) => ({ value: id, label: `${a.key} (${a.type})` }));
+    .map(([id, a]) => ({ value: id, label: `${stripAssetPrefix(a.key)} (${a.type})` }));
   const audioAssetOptions = Object.entries(manifest.assets)
     .filter(([, a]) => a.type === "audio")
-    .map(([id, a]) => ({ value: id, label: `${a.key} (${a.path})` }));
+    .map(([id, a]) => ({ value: id, label: `${stripAssetPrefix(a.key)} (${a.path})` }));
   const busOptions = (manifest.settings.audio?.buses ?? DEFAULT_AUDIO_BUSES).map((b) => ({
     value: b.name,
     label: `${b.name} (${b.id})`,
@@ -341,12 +474,17 @@ export function ObjectEditorPanel({
         <Space>
           <Text strong>{i18n.t("object.title")}</Text>
           <Select
-            style={{ width: 260 }}
+            style={{ width: 290 }}
             placeholder={i18n.t("object.selectNode")}
             value={activeNode?.id}
             options={editableNodes.map((n) => ({
               value: n.id,
-              label: `${n.name ?? n.id} (${n.type})`,
+              label: (
+                <span>
+                  <strong>{n.name ?? n.id}</strong>{" "}
+                  <Text type="secondary">({n.id})</Text>
+                </span>
+              ),
             }))}
             onChange={(id) => onSelectNode(id)}
           />
@@ -452,10 +590,19 @@ export function ObjectEditorPanel({
 
                         {activeNode.spritesheet ? (
                           <Space align="start" wrap style={{ width: "100%" }}>
-                            <Card size="small" title={i18n.t("object.addClip")} style={{ minWidth: 340 }}>
+                            <Card
+                              size="small"
+                              title={
+                                editingClipName
+                                  ? i18n.t("object.saveClip")
+                                  : i18n.t("object.addClip")
+                              }
+                              style={{ minWidth: 380, maxWidth: 620 }}
+                            >
                               <Form
                                 form={clipForm}
-                                layout="inline"
+                                layout="vertical"
+                                size="small"
                                 initialValues={{
                                   name: "idle",
                                   row: 0,
@@ -464,43 +611,94 @@ export function ObjectEditorPanel({
                                   mode: "loop",
                                 }}
                                 onFinish={(vals) => {
-                                  const frames = vals.framesCsv
-                                    .split(",")
-                                    .map((s) => Number.parseInt(s.trim(), 10))
-                                    .filter((n) => Number.isInteger(n) && n >= 0);
+                                  const frames = parseFramesSpec(vals.framesCsv);
                                   if (frames.length === 0) return;
+                                  const nextName = vals.name.trim();
+                                  if (!nextName) return;
+                                  if (editingClipName && editingClipName !== nextName) {
+                                    const wasDefault = activeNode.defaultClip === editingClipName;
+                                    onDeleteClip(activeNode.id, editingClipName);
+                                    if (wasDefault) {
+                                      onSetDefaultClip(activeNode.id, nextName);
+                                    }
+                                  }
                                   onUpsertClip(activeNode.id, {
-                                    name: vals.name.trim(),
+                                    name: nextName,
                                     row: vals.row,
                                     frames,
                                     fps: vals.fps,
                                     mode: vals.mode,
                                   });
-                                  setPreviewClipName(vals.name.trim());
+                                  setPreviewClipName(nextName);
+                                  setEditingClipName(null);
+                                  clipForm.resetFields();
                                 }}
                               >
-                                <Space wrap size={8}>
-                                  <Form.Item name="name" rules={[{ required: true }]} style={{ margin: 0 }}>
-                                    <Input placeholder="Clip name" style={{ width: 100 }} />
+                                <Space wrap size={8} align="end">
+                                  <Form.Item
+                                    name="name"
+                                    label={i18n.t("object.clipNameLabel")}
+                                    rules={[{ required: true }]}
+                                    style={{ marginBottom: 4 }}
+                                  >
+                                    <Input placeholder="idle" style={{ width: 110 }} />
                                   </Form.Item>
-                                  <Form.Item name="row" style={{ margin: 0 }}>
-                                    <InputNumber min={0} addonBefore="Row" style={{ width: 95 }} />
+                                  <Form.Item
+                                    name="row"
+                                    label={i18n.t("object.clipRowLabel")}
+                                    style={{ marginBottom: 4 }}
+                                  >
+                                    <InputNumber min={0} style={{ width: 72 }} />
                                   </Form.Item>
-                                  <Form.Item name="framesCsv" rules={[{ required: true }]} style={{ margin: 0 }}>
-                                    <Input placeholder="0,1,2,3" style={{ width: 100 }} />
+                                  <Form.Item
+                                    name="framesCsv"
+                                    label={i18n.t("object.clipFramesLabel")}
+                                    rules={[{ required: true }]}
+                                    style={{ marginBottom: 4 }}
+                                  >
+                                    <Input placeholder="0-3 or 0,1,2,3" style={{ width: 140 }} />
                                   </Form.Item>
-                                  <Form.Item name="fps" style={{ margin: 0 }}>
-                                    <InputNumber min={1} max={120} addonBefore="FPS" style={{ width: 95 }} />
+                                  <Form.Item
+                                    name="fps"
+                                    label="FPS"
+                                    style={{ marginBottom: 4 }}
+                                  >
+                                    <InputNumber min={1} max={120} style={{ width: 72 }} />
                                   </Form.Item>
-                                  <Form.Item name="mode" style={{ margin: 0 }}>
+                                  <Form.Item
+                                    name="mode"
+                                    label={i18n.t("object.clipModeLabel")}
+                                    style={{ marginBottom: 4 }}
+                                  >
                                     <Select
                                       style={{ width: 110 }}
                                       options={ANIM_MODES.map((m) => ({ value: m, label: m }))}
                                     />
                                   </Form.Item>
-                                  <Button type="primary" htmlType="submit" icon={<PlusOutlined />}>
-                                    {i18n.t("object.addClip")}
-                                  </Button>
+                                  <Form.Item style={{ marginBottom: 4 }}>
+                                    <Space size={6}>
+                                      <Button
+                                        type="primary"
+                                        htmlType="submit"
+                                        icon={editingClipName ? <SaveOutlined /> : <PlusOutlined />}
+                                      >
+                                        {editingClipName
+                                          ? i18n.t("object.saveClip")
+                                          : i18n.t("object.addClip")}
+                                      </Button>
+                                      {editingClipName ? (
+                                        <Button
+                                          icon={<CloseOutlined />}
+                                          onClick={() => {
+                                            setEditingClipName(null);
+                                            clipForm.resetFields();
+                                          }}
+                                        >
+                                          {i18n.t("object.cancelEdit")}
+                                        </Button>
+                                      ) : null}
+                                    </Space>
+                                  </Form.Item>
                                 </Space>
                               </Form>
 
@@ -512,6 +710,24 @@ export function ObjectEditorPanel({
                                 renderItem={(clip) => (
                                   <List.Item
                                     actions={[
+                                      <Button
+                                        key="edit"
+                                        size="small"
+                                        icon={<EditOutlined />}
+                                        onClick={() => {
+                                          setEditingClipName(clip.name);
+                                          setPreviewClipName(clip.name);
+                                          clipForm.setFieldsValue({
+                                            name: clip.name,
+                                            row: clip.row,
+                                            framesCsv: clip.frames.join(","),
+                                            fps: clip.fps,
+                                            mode: clip.mode,
+                                          });
+                                        }}
+                                      >
+                                        {i18n.t("object.editTween")}
+                                      </Button>,
                                       <Button
                                         key="def"
                                         size="small"
@@ -532,13 +748,21 @@ export function ObjectEditorPanel({
                                       >
                                         {i18n.t("object.defaultClip")}
                                       </Button>,
-                                      <Button
+                                      <Popconfirm
                                         key="del"
-                                        size="small"
-                                        danger
-                                        icon={<DeleteOutlined />}
-                                        onClick={() => onDeleteClip(activeNode.id, clip.name)}
-                                      />,
+                                        title={i18n.t("object.deleteClipConfirm", {
+                                          name: clip.name,
+                                        })}
+                                        onConfirm={() => {
+                                          if (editingClipName === clip.name) {
+                                            setEditingClipName(null);
+                                            clipForm.resetFields();
+                                          }
+                                          onDeleteClip(activeNode.id, clip.name);
+                                        }}
+                                      >
+                                        <Button size="small" danger icon={<DeleteOutlined />} />
+                                      </Popconfirm>,
                                     ]}
                                   >
                                     <Space
@@ -548,7 +772,7 @@ export function ObjectEditorPanel({
                                       <Text strong>{clip.name}</Text>
                                       <Tag>{clip.mode}</Tag>
                                       <Text type="secondary">
-                                        {clip.fps} fps · [{clip.frames.join(",")}]
+                                        row {clip.row} · {clip.fps} fps · [{clip.frames.join(",")}]
                                       </Text>
                                     </Space>
                                   </List.Item>
@@ -566,35 +790,14 @@ export function ObjectEditorPanel({
                                       {previewState.frameRect.w}×{previewState.frameRect.h})
                                     </Text>
                                   </Space>
-                                  <svg
-                                    width={220}
-                                    height={120}
-                                    style={{
-                                      background: "#0f172a",
-                                      borderRadius: 6,
-                                      border: "1px solid rgba(148,163,184,0.3)",
-                                    }}
-                                  >
-                                    <rect
-                                      x={60}
-                                      y={20}
-                                      width={100}
-                                      height={80}
-                                      fill="rgba(59,130,246,0.22)"
-                                      stroke="#60a5fa"
-                                      strokeWidth="2"
-                                    />
-                                    <text
-                                      x={110}
-                                      y={64}
-                                      textAnchor="middle"
-                                      fill="#f8fafc"
-                                      fontSize="16"
-                                      fontFamily="Lato, sans-serif"
-                                    >
-                                      Frame #{activeClip.frames[previewState.frameIndex]}
-                                    </text>
-                                  </svg>
+                                  <SpriteFramePreview
+                                    imageUrl={
+                                      activeNode.assetId ? assetUrls?.[activeNode.assetId] : undefined
+                                    }
+                                    frameRect={previewState.frameRect}
+                                    frameLabel={`Frame #${activeClip.frames[previewState.frameIndex] ?? 0}`}
+                                    pixelArt={manifest.settings.viewport.pixelArt}
+                                  />
                                   <Space>
                                     <Button
                                       size="small"
@@ -1169,11 +1372,19 @@ export function ObjectEditorPanel({
                     }}
                     onFinish={(vals) => {
                       const property = resolveTweenProperty(vals.category, vals.axis);
+                      const isRot = property === "rotation";
+                      const toVal = isRot ? Number((vals.to * DEG_TO_RAD).toFixed(6)) : vals.to;
+                      const fromVal =
+                        typeof vals.from === "number"
+                          ? isRot
+                            ? Number((vals.from * DEG_TO_RAD).toFixed(6))
+                            : vals.from
+                          : undefined;
                       onUpsertTween(activeNode.id, {
                         id: vals.id.trim(),
                         property,
-                        ...(typeof vals.from === "number" ? { from: vals.from } : {}),
-                        to: vals.to,
+                        ...(fromVal !== undefined ? { from: fromVal } : {}),
+                        to: toVal,
                         durationSec: vals.durationSec,
                         ...(vals.delaySec > 0 ? { delaySec: vals.delaySec } : {}),
                         easing: vals.easing,
@@ -1212,7 +1423,10 @@ export function ObjectEditorPanel({
                         />
                       </Form.Item>
                       <Form.Item name="to" style={{ margin: 0 }}>
-                        <InputNumber addonBefore="To" style={{ width: 100 }} />
+                        <InputNumber
+                          addonBefore={selectedTweenCategory === "rotation" ? "To (°)" : "To"}
+                          style={{ width: 112 }}
+                        />
                       </Form.Item>
                       <Form.Item name="durationSec" style={{ margin: 0 }}>
                         <InputNumber
@@ -1292,12 +1506,15 @@ export function ObjectEditorPanel({
                                   ? Number((tw.durationTicks / tickRate).toFixed(3))
                                   : 1);
                               setEditingTweenId(tw.id);
+                              const isRot = tw.property === "rotation";
                               tweenForm.setFieldsValue({
                                 id: tw.id,
                                 category,
                                 axis,
-                                ...(tw.from !== undefined ? { from: tw.from } : {}),
-                                to: tw.to,
+                                ...(tw.from !== undefined
+                                  ? { from: isRot ? roundDisplay(tw.from * RAD_TO_DEG) : tw.from }
+                                  : {}),
+                                to: isRot ? roundDisplay(tw.to * RAD_TO_DEG) : tw.to,
                                 durationSec,
                                 delaySec: tw.delaySec ?? 0,
                                 easing: tw.easing ?? "linear",
@@ -1334,7 +1551,11 @@ export function ObjectEditorPanel({
                               <Tag>{tw.loop ?? "once"}</Tag>
                             </Space>
                             <Text type="secondary">
-                              → {tw.to} ·{" "}
+                              →{" "}
+                              {tw.property === "rotation"
+                                ? `${roundDisplay(tw.to * RAD_TO_DEG)}°`
+                                : tw.to}{" "}
+                              ·{" "}
                               {tw.durationTicks !== undefined
                                 ? `${tw.durationTicks} ticks`
                                 : `${tw.durationSec ?? 1}s`}

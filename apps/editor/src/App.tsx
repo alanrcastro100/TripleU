@@ -1,16 +1,4 @@
-import {
-  AppstoreOutlined,
-  CodeOutlined,
-  ExportOutlined,
-  FolderOutlined,
-  PictureOutlined,
-  PlayCircleOutlined,
-  RedoOutlined,
-  SaveOutlined,
-  SettingOutlined,
-  SlidersOutlined,
-  UndoOutlined,
-} from "@ant-design/icons";
+import { InboxOutlined } from "@ant-design/icons";
 import type {
   ScriptConstructor,
   SerializedNode,
@@ -20,6 +8,7 @@ import {
   Alert,
   Button,
   ConfigProvider,
+  Divider,
   Dropdown,
   Layout,
   List,
@@ -30,17 +19,20 @@ import {
   Splitter,
   Tag,
   Typography,
+  Upload,
   message,
   notification,
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DocsModal } from "./components/DocsModal.js";
+import { EditorIcon } from "./components/EditorIcon.js";
 import { FileManagerPanel } from "./components/FileManagerPanel.js";
 import { HierarchyPanel } from "./components/HierarchyPanel.js";
 import { InspectorPanel } from "./components/InspectorPanel.js";
 import { ObjectEditorPanel } from "./components/ObjectEditorPanel.js";
 import { PlayInEditorPanel } from "./components/PlayInEditorPanel.js";
 import { ProjectDetailsPanel } from "./components/ProjectDetailsPanel.js";
-import { SceneViewport } from "./components/SceneViewport.js";
+import { SceneViewport, type GizmoMode } from "./components/SceneViewport.js";
 import { ScriptsPanel } from "./components/ScriptsPanel.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import { WelcomeScreen } from "./components/WelcomeScreen.js";
@@ -50,6 +42,7 @@ import type { EditorDocument, EditorDocumentState } from "./core/EditorDocument.
 import {
   DEFAULT_EDITOR_SETTINGS,
   addRecentProject,
+  formatShortcutEvent,
   parseEditorSettings,
   type EditorSettings,
 } from "./core/EditorSettings.js";
@@ -131,15 +124,28 @@ export function App() {
 
   const [settings, setSettings] = useState<EditorSettings>(loadInitialSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [docsOpen, setDocsOpen] = useState(false);
   const [doc, setDoc] = useState<EditorDocument | null>(null);
   const [docState, setDocState] = useState<EditorDocumentState | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>("scene");
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode>("move");
   const [selection, setSelection] = useState<SceneSelection | null>(null);
+  const [genericContextMenu, setGenericContextMenu] = useState<{ x: number; y: number } | null>(
+    null,
+  );
+  const [pendingAssetNode, setPendingAssetNode] = useState<{
+    readonly parentId: string;
+    readonly type: "EntitySprite" | "EntityTilingSprite" | "SoundBasic";
+  } | null>(null);
+  const [pickerSelectedAssetId, setPickerSelectedAssetId] = useState<string | undefined>(
+    undefined,
+  );
   const [playing, setPlaying] = useState(false);
   const [playKey, setPlayKey] = useState(0);
   const [scriptsStale, setScriptsStale] = useState(false);
   const [diagnostics, setDiagnostics] = useState<readonly ScriptDiagnostic[]>([]);
   const [compiledScripts] = useState<Readonly<Record<string, ScriptConstructor>>>({});
+  const [assetUrls, setAssetUrls] = useState<Readonly<Record<string, string>>>({});
   const [exportResult, setExportResult] = useState<{
     readonly outDir: string;
     readonly files: readonly ExportedFileRecord[];
@@ -279,13 +285,18 @@ export function App() {
     }
   };
 
-  const handleAddNode = (parentId: string, type: SerializedNodeType) => {
+  const createNodeNow = (
+    parentId: string,
+    type: SerializedNodeType,
+    assetId?: string,
+  ) => {
     if (!doc || !docState) return;
     const id = `${type.toLowerCase()}_${nodeSeqRef.current++}`;
     const node: SerializedNode = {
       id,
       type,
       name: `${type}_${nodeSeqRef.current - 1}`,
+      ...(assetId ? { assetId } : {}),
       ...(type === "EntityText" ? { text: "New Text", mode: "standard" } : {}),
       ...(type === "CoreSysGrid" || type === "CoreSysGridSeq"
         ? { cellWidth: 32, cellHeight: 32, cols: 8, rows: 6 }
@@ -294,6 +305,83 @@ export function App() {
     doc.execute(createAddNodeCommand(docState.activeSceneId, parentId, node));
     setSelection({ kind: "node", nodeId: id });
   };
+
+  const handleAddNode = (parentId: string, type: SerializedNodeType) => {
+    if (!doc || !docState) return;
+    if (type === "EntitySprite" || type === "EntityTilingSprite" || type === "SoundBasic") {
+      setPickerSelectedAssetId(undefined);
+      setPendingAssetNode({ parentId, type });
+      return;
+    }
+    createNodeNow(parentId, type);
+  };
+
+  // Global keyboard shortcuts (customizable in Settings) + close generic context menu
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setGenericContextMenu(null);
+      }
+      if (settingsOpen) return;
+
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      const combo = formatShortcutEvent(e);
+      if (!combo) return;
+
+      const km = settings.keymap;
+
+      // Always suppress default browser Save Page dialog on save shortcut
+      if (combo === km.save) {
+        e.preventDefault();
+        if (doc) void handleSave();
+        return;
+      }
+
+      if (isEditable) return;
+      if (!doc) return;
+
+      if (combo === km.undo) {
+        e.preventDefault();
+        if (doc.canUndo) doc.undo();
+      } else if (combo === km.redo) {
+        e.preventDefault();
+        if (doc.canRedo) doc.redo();
+      } else if (combo === km.importAsset) {
+        e.preventDefault();
+        setPlaying(false);
+        setActiveTab("files");
+      } else if (activeTab === "scene" && !playing) {
+        if (combo === km.toolSelect) {
+          e.preventDefault();
+          setGizmoMode("select");
+        } else if (combo === km.toolMove) {
+          e.preventDefault();
+          setGizmoMode("move");
+        } else if (combo === km.toolRotate) {
+          e.preventDefault();
+          setGizmoMode("rotate");
+        } else if (combo === km.toolScale) {
+          e.preventDefault();
+          setGizmoMode("scale");
+        }
+      }
+    };
+
+    const closeMenu = () => setGenericContextMenu(null);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("click", closeMenu);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("click", closeMenu);
+    };
+  }, [settings.keymap, settingsOpen, doc, activeTab, playing]);
 
   const handleOpenScene = (sceneId: string) => {
     if (!doc) return;
@@ -417,7 +505,15 @@ export function App() {
 
   return (
     <ConfigProvider theme={getAntdTheme(settings.theme)}>
-      <Layout style={{ height: "100vh", width: "100vw", overflow: "hidden" }}>
+      <Layout
+        style={{ height: "100vh", width: "100vw", overflow: "hidden" }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (doc) {
+            setGenericContextMenu({ x: e.clientX, y: e.clientY });
+          }
+        }}
+      >
         {!doc || !docState || !activeScene ? (
           <Content style={{ overflow: "auto" }}>
             <WelcomeScreen
@@ -426,6 +522,7 @@ export function App() {
               onCreateProject={handleCreateProject}
               onOpenProject={handleOpenProject}
               onOpenSettings={() => setSettingsOpen(true)}
+              onOpenDocs={() => setDocsOpen(true)}
             />
           </Content>
         ) : (
@@ -473,34 +570,34 @@ export function App() {
                   items={[
                     {
                       key: "scene",
-                      icon: <AppstoreOutlined />,
+                      icon: <EditorIcon name="scene" />,
                       label: i18n.t("nav.sceneEditor"),
                     },
                     {
                       key: "object",
-                      icon: <PictureOutlined />,
+                      icon: <EditorIcon name="sprite" />,
                       label: i18n.t("nav.objectEditor"),
                     },
                     {
                       key: "files",
-                      icon: <FolderOutlined />,
+                      icon: <EditorIcon name="folder" />,
                       label: i18n.t("nav.files"),
                     },
                     {
                       key: "scripts",
-                      icon: <CodeOutlined />,
+                      icon: <EditorIcon name="code" />,
                       label: i18n.t("nav.scripts"),
                     },
                     {
                       key: "project",
-                      icon: <SlidersOutlined />,
+                      icon: <EditorIcon name="project" />,
                       label: i18n.t("nav.projectDetails"),
                     },
                   ]}
                 />
               </div>
 
-              <Space>
+              <Space size={12}>
                 <Select
                   size="small"
                   style={{ width: 170 }}
@@ -512,19 +609,19 @@ export function App() {
                   onChange={(sceneId) => handleOpenScene(sceneId)}
                 />
                 <Button
-                  icon={<SaveOutlined />}
+                  icon={<EditorIcon name="save" />}
                   disabled={!doc.isDirty}
                   onClick={() => void handleSave()}
                 >
                   {i18n.t("toolbar.save")}
                 </Button>
                 <Button
-                  icon={<UndoOutlined />}
+                  icon={<EditorIcon name="undo" />}
                   disabled={!doc.canUndo}
                   onClick={() => doc.undo()}
                 />
                 <Button
-                  icon={<RedoOutlined />}
+                  icon={<EditorIcon name="redo" />}
                   disabled={!doc.canRedo}
                   onClick={() => doc.redo()}
                 />
@@ -549,13 +646,13 @@ export function App() {
                     ],
                   }}
                 >
-                  <Button icon={<ExportOutlined />}>
+                  <Button icon={<EditorIcon name="export" />}>
                     {i18n.t("export.webButton")}
                   </Button>
                 </Dropdown>
                 <Button
                   type="primary"
-                  icon={<PlayCircleOutlined />}
+                  icon={<EditorIcon name="play" />}
                   onClick={() => {
                     setScriptsStale(false);
                     setPlayKey((k) => k + 1);
@@ -565,29 +662,21 @@ export function App() {
                   {i18n.t("toolbar.play")}
                 </Button>
                 <Button
-                  icon={<SettingOutlined />}
+                  icon={<EditorIcon name="settings" />}
                   onClick={() => setSettingsOpen(true)}
                 />
               </Space>
             </Header>
 
             <Content style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-                {playing ? (
-                  <PlayInEditorPanel
-                    key={playKey}
-                    i18n={i18n}
-                    manifest={docState.manifest}
-                    scenes={docState.scenes}
-                    entrySceneId={docState.activeSceneId}
-                    scripts={compiledScripts}
-                    scriptsStale={scriptsStale}
-                    onStop={() => setPlaying(false)}
-                    onRestart={() => {
-                      setScriptsStale(false);
-                      setPlayKey((k) => k + 1);
-                    }}
-                  />
-                ) : activeTab === "scene" ? (
+                {/* Keep Scene Editor mounted across tab switches so Show Grid, Grid Snap, Zoom/Pan, and WebGL textures persist */}
+                <div
+                  style={{
+                    height: "100%",
+                    display: !playing && activeTab === "scene" ? "flex" : "none",
+                    flexDirection: "column",
+                  }}
+                >
                   <Splitter style={{ height: "100%" }}>
                     <Splitter.Panel defaultSize={290} min={275} max="40%">
                       <HierarchyPanel
@@ -602,7 +691,12 @@ export function App() {
                         cyclicSceneInstanceNodeIds={
                           projectedDiagnostics.cyclicSceneInstanceNodeIds
                         }
+                        confirmBeforeDelete={settings.confirmBeforeDeleteNode}
                         onSelect={setSelection}
+                        onOpenObjectEditor={(nodeId) => {
+                          setSelection({ kind: "node", nodeId });
+                          setActiveTab("object");
+                        }}
                         onAddNode={handleAddNode}
                         onDeleteNode={(id) => {
                           doc.execute(createDeleteNodeCommand(docState.activeSceneId, id));
@@ -635,7 +729,12 @@ export function App() {
                         manifest={docState.manifest}
                         scene={activeScene}
                         scenes={docState.scenes}
+                        assetUrls={assetUrls}
+                        visible={!playing && activeTab === "scene"}
+                        paused={playing}
                         selectedNodeId={selectedLocalNodeId}
+                        gizmoMode={gizmoMode}
+                        onChangeGizmoMode={setGizmoMode}
                         onSelectNode={(id) =>
                           setSelection(id ? { kind: "node", nodeId: id } : null)
                         }
@@ -776,14 +875,38 @@ export function App() {
                           }
                         }}
                         onOpenSourceScene={handleOpenScene}
+                        onUnselect={() => setSelection(null)}
+                        onOpenObjectEditor={(nodeId) => {
+                          setSelection({ kind: "node", nodeId });
+                          setActiveTab("object");
+                        }}
                       />
                     </Splitter.Panel>
                   </Splitter>
-                ) : activeTab === "object" ? (
+                </div>
+
+                {playing ? (
+                  <PlayInEditorPanel
+                    key={playKey}
+                    i18n={i18n}
+                    manifest={docState.manifest}
+                    scenes={docState.scenes}
+                    entrySceneId={docState.activeSceneId}
+                    scripts={compiledScripts}
+                    assetUrls={assetUrls}
+                    scriptsStale={scriptsStale}
+                    onStop={() => setPlaying(false)}
+                    onRestart={() => {
+                      setScriptsStale(false);
+                      setPlayKey((k) => k + 1);
+                    }}
+                  />
+                ) : activeTab === "scene" ? null : activeTab === "object" ? (
                   <ObjectEditorPanel
                     i18n={i18n}
                     manifest={docState.manifest}
                     scene={activeScene}
+                    assetUrls={assetUrls}
                     selectedNodeId={selectedLocalNodeId}
                     onSelectNode={(id) =>
                       setSelection(id ? { kind: "node", nodeId: id } : null)
@@ -853,11 +976,17 @@ export function App() {
                       i18n={i18n}
                       manifest={docState.manifest}
                       activeSceneId={docState.activeSceneId}
+                      assetUrls={assetUrls}
                       onOpenScene={handleOpenScene}
                       onCreateScene={handleCreateScene}
                       onImportAsset={async (opts) => {
                         try {
-                          await assetService.importAsset(opts);
+                          const { file, ...importOpts } = opts;
+                          const { assetId } = await assetService.importAsset(importOpts);
+                          if (file) {
+                            const url = URL.createObjectURL(file);
+                            setAssetUrls((prev) => ({ ...prev, [assetId]: url }));
+                          }
                         } catch (err) {
                           void message.error(err instanceof Error ? err.message : String(err));
                         }
@@ -872,6 +1001,13 @@ export function App() {
                       onGetReferences={(assetId) => assetService.getReferences(assetId)}
                       onDeleteAsset={async (assetId, force) => {
                         await assetService.deleteAsset(assetId, { force });
+                        setAssetUrls((prev) => {
+                          const existing = prev[assetId];
+                          if (!existing) return prev;
+                          URL.revokeObjectURL(existing);
+                          const { [assetId]: _removed, ...rest } = prev;
+                          return rest;
+                        });
                       }}
                     />
                   </div>
@@ -925,11 +1061,204 @@ export function App() {
           settings={settings}
           onChange={setSettings}
           onClose={() => setSettingsOpen(false)}
+          onOpenDocs={() => {
+            setSettingsOpen(false);
+            setDocsOpen(true);
+          }}
         />
+
+        <DocsModal
+          open={docsOpen}
+          i18n={i18n}
+          onClose={() => setDocsOpen(false)}
+        />
+
+        {genericContextMenu && doc ? (
+          <Dropdown
+            open
+            onOpenChange={(open) => {
+              if (!open) setGenericContextMenu(null);
+            }}
+            menu={{
+              items: [
+                {
+                  key: "undo",
+                  icon: <EditorIcon name="undo" />,
+                  label: `${i18n.t("toolbar.undo")} (${settings.keymap.undo})`,
+                  disabled: !doc.canUndo,
+                  onClick: () => {
+                    doc.undo();
+                    setGenericContextMenu(null);
+                  },
+                },
+                {
+                  key: "redo",
+                  icon: <EditorIcon name="redo" />,
+                  label: `${i18n.t("toolbar.redo")} (${settings.keymap.redo})`,
+                  disabled: !doc.canRedo,
+                  onClick: () => {
+                    doc.redo();
+                    setGenericContextMenu(null);
+                  },
+                },
+                { type: "divider" },
+                {
+                  key: "save",
+                  icon: <EditorIcon name="save" />,
+                  label: `${i18n.t("toolbar.save")} (${settings.keymap.save})`,
+                  disabled: !doc.isDirty,
+                  onClick: () => {
+                    void handleSave();
+                    setGenericContextMenu(null);
+                  },
+                },
+              ],
+            }}
+          >
+            <div
+              style={{
+                position: "fixed",
+                left: genericContextMenu.x,
+                top: genericContextMenu.y,
+                width: 1,
+                height: 1,
+                zIndex: 2000,
+              }}
+            />
+          </Dropdown>
+        ) : null}
+
+        <Modal
+          open={pendingAssetNode !== null}
+          title={i18n.t("scene.pickAssetTitle", {
+            type: pendingAssetNode?.type ?? "",
+          })}
+          transitionName=""
+          maskTransitionName=""
+          onCancel={() => setPendingAssetNode(null)}
+          footer={[
+            <Button key="cancel" onClick={() => setPendingAssetNode(null)}>
+              {i18n.t("object.cancelEdit")}
+            </Button>,
+            <Button
+              key="skip"
+              onClick={() => {
+                if (pendingAssetNode) {
+                  createNodeNow(pendingAssetNode.parentId, pendingAssetNode.type);
+                }
+                setPendingAssetNode(null);
+              }}
+            >
+              {i18n.t("scene.pickAssetSkip")}
+            </Button>,
+            <Button
+              key="confirm"
+              type="primary"
+              disabled={!pickerSelectedAssetId}
+              onClick={() => {
+                if (pendingAssetNode && pickerSelectedAssetId) {
+                  createNodeNow(
+                    pendingAssetNode.parentId,
+                    pendingAssetNode.type,
+                    pickerSelectedAssetId,
+                  );
+                }
+                setPendingAssetNode(null);
+              }}
+            >
+              {i18n.t("scene.addNode")}
+            </Button>,
+          ]}
+        >
+          {pendingAssetNode && docState ? (
+            <Space direction="vertical" size={12} style={{ width: "100%" }}>
+              <div>
+                <Text strong style={{ display: "block", marginBottom: 6 }}>
+                  {i18n.t("scene.pickExistingAsset")}
+                </Text>
+                <Select
+                  style={{ width: "100%" }}
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder={i18n.t("scene.pickExistingAsset")}
+                  value={pickerSelectedAssetId}
+                  onChange={(val) => setPickerSelectedAssetId(val)}
+                  options={Object.entries(docState.manifest.assets)
+                    .filter(([, a]) =>
+                      pendingAssetNode.type === "SoundBasic"
+                        ? a.type === "audio"
+                        : a.type === "texture",
+                    )
+                    .map(([id, a]) => ({
+                      value: id,
+                      label: `${a.key.replace(/^(textures|audio|fonts|scenes|scripts)\./, "")} (${a.path})`,
+                    }))}
+                />
+              </div>
+
+              <Divider style={{ margin: "4px 0" }}>or</Divider>
+
+              <div>
+                <Text strong style={{ display: "block", marginBottom: 6 }}>
+                  {i18n.t("scene.pickImportNew")}
+                </Text>
+                <Upload.Dragger
+                  multiple={false}
+                  showUploadList={false}
+                  accept={
+                    pendingAssetNode.type === "SoundBasic"
+                      ? ".ogg,.wav,.mp3,.m4a"
+                      : ".png,.jpg,.jpeg,.webp,.gif,.svg"
+                  }
+                  beforeUpload={(file) => {
+                    if (!assetService || !pendingAssetNode) return false;
+                    const assetType =
+                      pendingAssetNode.type === "SoundBasic" ? "audio" : "texture";
+                    const folder = assetType === "audio" ? "audio" : "sprites";
+                    const relPath = `assets/${folder}/${file.name}`;
+                    void (async () => {
+                      try {
+                        const buf = await file.arrayBuffer();
+                        const { assetId } = await assetService.importAsset({
+                          type: assetType,
+                          targetRelPath: relPath,
+                          content: new Uint8Array(buf),
+                        });
+                        const url = URL.createObjectURL(file);
+                        setAssetUrls((prev) => ({ ...prev, [assetId]: url }));
+                        createNodeNow(
+                          pendingAssetNode.parentId,
+                          pendingAssetNode.type,
+                          assetId,
+                        );
+                        setPendingAssetNode(null);
+                      } catch (err) {
+                        void message.error(
+                          err instanceof Error ? err.message : String(err),
+                        );
+                      }
+                    })();
+                    return false;
+                  }}
+                >
+                  <p className="ant-upload-drag-icon" style={{ marginBottom: 4 }}>
+                    <InboxOutlined />
+                  </p>
+                  <p className="ant-upload-text" style={{ fontSize: 13 }}>
+                    {i18n.t("files.dropOrBrowse")}
+                  </p>
+                </Upload.Dragger>
+              </div>
+            </Space>
+          ) : null}
+        </Modal>
 
         <Modal
           open={exportResult !== null}
           title={i18n.t("export.modalTitle")}
+          transitionName=""
+          maskTransitionName=""
           footer={[
             <Button key="ok" type="primary" onClick={() => setExportResult(null)}>
               OK

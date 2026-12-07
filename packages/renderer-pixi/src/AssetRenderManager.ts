@@ -35,6 +35,7 @@ export interface AssetRenderManagerOptions {
   readonly container: HTMLElement;
   readonly viewport: ViewportConfig;
   readonly backgroundColor?: number;
+  readonly backgroundAlpha?: number;
   readonly maxDpr?: number;
   readonly resolveAssetUrl?: (assetId: string, relativePath: string) => string;
 }
@@ -92,7 +93,8 @@ export class AssetRenderManager {
   readonly viewport: ViewportConfig;
 
   private readonly container: HTMLElement;
-  private readonly backgroundColor: number;
+  private backgroundColor: number;
+  private backgroundAlpha: number;
   private readonly maxDpr: number | undefined;
   private readonly resolveAssetUrl: (assetId: string, relativePath: string) => string;
 
@@ -112,6 +114,7 @@ export class AssetRenderManager {
     this.container = options.container;
     this.viewport = Object.freeze({ ...options.viewport });
     this.backgroundColor = options.backgroundColor ?? 0x000000;
+    this.backgroundAlpha = options.backgroundAlpha ?? 1;
     this.maxDpr = options.maxDpr;
     this.resolveAssetUrl = options.resolveAssetUrl ?? ((_id, rel) => rel);
     this.layout = computeViewportLayout(
@@ -137,13 +140,25 @@ export class AssetRenderManager {
       width,
       height,
       backgroundColor: this.backgroundColor,
+      backgroundAlpha: this.backgroundAlpha,
       antialias: !this.viewport.pixelArt,
       roundPixels: this.viewport.pixelArt,
       resolution: dpr,
       autoDensity: true,
+      preserveDrawingBuffer: true,
     });
 
+    // If dispose() was called while app.init() was in flight (e.g. React StrictMode or fast tab switch),
+    // destroy the newly created WebGL app immediately without appending a ghost canvas to the container.
+    if (this.disposed) {
+      app.destroy(true);
+      return;
+    }
+
     this.app = app;
+    app.canvas.style.position = "absolute";
+    app.canvas.style.inset = "0";
+    app.canvas.style.display = "block";
     this.container.appendChild(app.canvas);
 
     this.stageRoot = new Container();
@@ -198,6 +213,30 @@ export class AssetRenderManager {
       texture.source.scaleMode = "nearest";
     }
     this.textures.set(assetId, texture);
+
+    // Invalidate any cached sub-textures or live display objects bound to the previous texture
+    const subPrefix = `${assetId}:`;
+    for (const [key, sub] of this.subTextures) {
+      if (key.startsWith(subPrefix)) {
+        sub.destroy(false);
+        this.subTextures.delete(key);
+      }
+    }
+    for (const entry of this.objects.values()) {
+      if (entry.assetId === assetId) {
+        entry.assetId = undefined;
+        entry.lastFrameRectKey = undefined;
+      }
+    }
+  }
+
+  setBackground(color: number, alpha = 1): void {
+    this.backgroundColor = color;
+    this.backgroundAlpha = alpha;
+    if (this.app) {
+      this.app.renderer.background.color = color;
+      this.app.renderer.background.alpha = alpha;
+    }
   }
 
   getCanvas(): HTMLCanvasElement {
@@ -305,6 +344,9 @@ export class AssetRenderManager {
         this.objects.delete(entityId);
       }
     }
+
+    // 5. Explicitly flush frame to GPU so static Edit Mode and manual stepping paint immediately
+    this.app!.renderer.render(this.app!.stage);
   }
 
   dispose(): void {

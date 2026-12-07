@@ -2,6 +2,7 @@ export interface ProjectFs {
   readText(path: string): Promise<string>;
   readBinary(path: string): Promise<Uint8Array>;
   writeTextAtomic(path: string, content: string): Promise<void>;
+  writeBinary(path: string, content: Uint8Array): Promise<void>;
   copyFile(srcPath: string, destPath: string): Promise<void>;
   moveFile(srcPath: string, destPath: string): Promise<void>;
   removeFile(path: string): Promise<void>;
@@ -81,6 +82,12 @@ export class MemoryProjectFs implements ProjectFs {
     const norm = normalizePath(path);
     this.ensureParentDirs(norm);
     this.files.set(norm, content);
+  }
+
+  async writeBinary(path: string, content: Uint8Array): Promise<void> {
+    const norm = normalizePath(path);
+    this.ensureParentDirs(norm);
+    this.files.set(norm, new Uint8Array(content));
   }
 
   async copyFile(srcPath: string, destPath: string): Promise<void> {

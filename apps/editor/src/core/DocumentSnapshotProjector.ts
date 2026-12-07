@@ -272,6 +272,24 @@ export function projectSceneToSnapshot(
         }),
       });
       entries.push({ item, order: order++ });
+    } else if (node.type === "SoundBasic") {
+      const rawId = node.assetId ?? "";
+      const entry = manifest.assets[rawId];
+      if (!entry || entry.type !== "audio") {
+        missingAssetNodeIds.push(node.id);
+      }
+    } else if (node.type === "SoundComplex") {
+      const states = node.states ?? {};
+      const stateValues = Object.values(states);
+      if (
+        stateValues.length > 0 &&
+        stateValues.some((cfg) => {
+          const entry = manifest.assets[cfg.assetId];
+          return !entry || entry.type !== "audio";
+        })
+      ) {
+        missingAssetNodeIds.push(node.id);
+      }
     }
 
     if (node.children) {

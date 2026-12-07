@@ -9,6 +9,7 @@ import { WebAudioBackend } from "@tripleu/audio-webaudio";
 import { AssetRenderManager } from "@tripleu/renderer-pixi";
 import type { ProjectManifest, SceneDocument, ScriptConstructor } from "@tripleu/runtime";
 import { Alert, Button, Space, Typography } from "antd";
+import { ImageSource, Texture } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
 import {
   PlaySession,
@@ -25,6 +26,7 @@ export interface PlayInEditorPanelProps {
   readonly scenes: Readonly<Record<string, SceneDocument>>;
   readonly entrySceneId: string;
   readonly scripts: Readonly<Record<string, ScriptConstructor>>;
+  readonly assetUrls?: Readonly<Record<string, string>>;
   readonly scriptsStale: boolean;
   readonly onStop: () => void;
   readonly onRestart: () => void;
@@ -36,6 +38,7 @@ export function PlayInEditorPanel({
   scenes,
   entrySceneId,
   scripts,
+  assetUrls,
   scriptsStale,
   onStop,
   onRestart,
@@ -51,27 +54,67 @@ export function PlayInEditorPanel({
     let rafId = 0;
     let disposed = false;
 
+    const entryRootEditor = scenes[entrySceneId]?.root.editor;
+    const rawHex =
+      typeof entryRootEditor?.backgroundHex === "string"
+        ? entryRootEditor.backgroundHex
+        : "#0d1117";
+    const parsedBg = Number.parseInt(rawHex.replace(/^#/, ""), 16);
+    const bgColor = Number.isFinite(parsedBg) ? parsedBg : 0x0d1117;
+    const bgAlpha =
+      typeof entryRootEditor?.backgroundAlpha === "number"
+        ? entryRootEditor.backgroundAlpha
+        : 1;
+
     const renderer = new AssetRenderManager({
       container: el,
       viewport: manifest.settings.viewport,
-      backgroundColor: 0x0d1117,
+      backgroundColor: bgColor,
+      backgroundAlpha: bgAlpha,
     });
     const audioBackend = new WebAudioBackend({
       buses: manifest.settings.audio?.buses,
     });
 
+    const loadedTextures: Texture[] = [];
     const onKeyDown = (e: KeyboardEvent) => sessionRef.current?.engine.input.pushKeyDown(e.code);
     const onKeyUp = (e: KeyboardEvent) => sessionRef.current?.engine.input.pushKeyUp(e.code);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
 
     void Promise.all([renderer.init(), resolvePlayPhysicsAdapter(manifest)]).then(
-      ([, physicsAdapter]) => {
+      async ([, physicsAdapter]) => {
         if (disposed) {
           physicsAdapter.dispose();
           renderer.dispose();
           audioBackend.dispose();
           return;
+        }
+
+        if (assetUrls) {
+          for (const [assetId, url] of Object.entries(assetUrls)) {
+            const entry = manifest.assets[assetId];
+            if (!entry || entry.type !== "texture") continue;
+            await new Promise<void>((resolve) => {
+              const img = new Image();
+              img.onload = () => {
+                if (!disposed) {
+                  const tex = new Texture({ source: new ImageSource({ resource: img }) });
+                  loadedTextures.push(tex);
+                  renderer.registerTexture(assetId, tex);
+                }
+                resolve();
+              };
+              img.onerror = () => resolve();
+              img.src = url;
+            });
+          }
+          if (disposed) {
+            physicsAdapter.dispose();
+            renderer.dispose();
+            audioBackend.dispose();
+            return;
+          }
         }
 
         const session = new PlaySession({
@@ -116,6 +159,10 @@ export function PlayInEditorPanel({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       sessionRef.current?.dispose();
+      for (const tex of loadedTextures) {
+        tex.destroy(true);
+      }
+      loadedTextures.length = 0;
       renderer.dispose();
       sessionRef.current = null;
     };

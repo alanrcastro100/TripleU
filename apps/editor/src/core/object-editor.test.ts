@@ -15,6 +15,7 @@ import {
   createUpsertAnimClipCommand,
   createUpsertSoundStateCommand,
   createUpsertTweenCommand,
+  parseFramesSpec,
   stepPreviewState,
 } from "./object-editor.js";
 import { findSerializedNode } from "./scene-commands.js";
@@ -223,5 +224,12 @@ describe("object-editor core", () => {
     const afterUndo = findSerializedNode(doc.state.scenes[SCENE_MAIN]!.root, "bgm");
     expect(afterUndo?.states?.intro?.assetId).toBe("aud-intro");
     expect(afterUndo?.initialState).toBe("intro");
+  });
+
+  it("parses comma-separated and range frame specs (0-3 -> [0,1,2,3])", () => {
+    expect(parseFramesSpec("0,1,2,3")).toEqual([0, 1, 2, 3]);
+    expect(parseFramesSpec("0-3")).toEqual([0, 1, 2, 3]);
+    expect(parseFramesSpec("3-0")).toEqual([3, 2, 1, 0]);
+    expect(parseFramesSpec("0-2, 5, 4-2")).toEqual([0, 1, 2, 5, 4, 3, 2]);
   });
 });

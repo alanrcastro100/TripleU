@@ -1,5 +1,7 @@
 import {
+  CloseOutlined,
   DeleteOutlined,
+  EditOutlined,
   FolderOpenOutlined,
   PlusOutlined,
   RollbackOutlined,
@@ -15,6 +17,7 @@ import {
   Alert,
   Button,
   Card,
+  ColorPicker,
   Divider,
   Form,
   Input,
@@ -46,6 +49,19 @@ export interface InspectorPanelProps {
   readonly onRevertAllOverrides?: (relativePath?: string) => void;
   readonly onPruneStaleOverrides?: () => void;
   readonly onOpenSourceScene?: (sourceSceneId: string) => void;
+  readonly onUnselect?: () => void;
+  readonly onOpenObjectEditor?: (nodeId: string) => void;
+}
+
+const RAD_TO_DEG = 180 / Math.PI;
+const DEG_TO_RAD = Math.PI / 180;
+
+function roundDisplay(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function stripAssetPrefix(key: string): string {
+  return key.replace(/^(textures|audio|fonts|scenes|scripts)\./, "");
 }
 
 const ENTITY_TYPES = new Set([
@@ -115,6 +131,8 @@ export function InspectorPanel({
   onRevertAllOverrides,
   onPruneStaleOverrides,
   onOpenSourceScene,
+  onUnselect,
+  onOpenObjectEditor,
 }: InspectorPanelProps) {
   const [selectedScriptId, setSelectedScriptId] = useState<string | undefined>(undefined);
 
@@ -151,13 +169,13 @@ export function InspectorPanel({
   const tf = displayNode?.transform ?? {};
   const textureOptions = Object.entries(manifest.assets)
     .filter(([, a]) => a.type === "texture")
-    .map(([id, a]) => ({ value: id, label: `${a.key} (${a.path})` }));
+    .map(([id, a]) => ({ value: id, label: `${stripAssetPrefix(a.key)} (${a.path})` }));
   const audioOptions = Object.entries(manifest.assets)
     .filter(([, a]) => a.type === "audio")
-    .map(([id, a]) => ({ value: id, label: `${a.key} (${a.path})` }));
+    .map(([id, a]) => ({ value: id, label: `${stripAssetPrefix(a.key)} (${a.path})` }));
   const scriptOptions = Object.entries(manifest.scripts).map(([id, s]) => ({
     value: id,
-    label: `${s.key} (${s.path})`,
+    label: `${stripAssetPrefix(s.key)} (${s.path})`,
   }));
 
   const labelFor = (label: string, fieldPath: string) => (
@@ -172,7 +190,35 @@ export function InspectorPanel({
 
   return (
     <div style={{ padding: 12, height: "100%", overflow: "auto" }}>
-      <Text strong>{i18n.t("scene.inspector")}</Text>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          marginBottom: 8,
+        }}
+      >
+        <Text strong>{i18n.t("scene.inspector")}</Text>
+        <Space size={6}>
+          {onOpenObjectEditor && displayNode && !isInstanceMode && displayNode.type !== "Scene" ? (
+            <Tooltip title={i18n.t("scene.openInObjectEditor")}>
+              <Button
+                size="small"
+                icon={<EditOutlined />}
+                onClick={() => onOpenObjectEditor(displayNode.id)}
+              >
+                {i18n.t("nav.objectEditor")}
+              </Button>
+            </Tooltip>
+          ) : null}
+          {onUnselect ? (
+            <Tooltip title={i18n.t("scene.unselect")}>
+              <Button size="small" icon={<CloseOutlined />} onClick={onUnselect} />
+            </Tooltip>
+          ) : null}
+        </Space>
+      </div>
 
       {instanceInspection ? (
         <Card size="small" style={{ marginTop: 8, marginBottom: 10 }}>
@@ -314,46 +360,53 @@ export function InspectorPanel({
               <Space>
                 <Form.Item label={labelFor("X", "transform.x")}>
                   <InputNumber
-                    value={tf.x ?? 0}
+                    precision={2}
+                    value={roundDisplay(tf.x ?? 0)}
                     onChange={(v) => {
-                      if (typeof v === "number") applyTransformPatch({ x: v });
+                      if (typeof v === "number") applyTransformPatch({ x: roundDisplay(v) });
                     }}
                   />
                 </Form.Item>
                 <Form.Item label={labelFor("Y", "transform.y")}>
                   <InputNumber
-                    value={tf.y ?? 0}
+                    precision={2}
+                    value={roundDisplay(tf.y ?? 0)}
                     onChange={(v) => {
-                      if (typeof v === "number") applyTransformPatch({ y: v });
+                      if (typeof v === "number") applyTransformPatch({ y: roundDisplay(v) });
                     }}
                   />
                 </Form.Item>
               </Space>
               <Space>
-                <Form.Item label={labelFor("Rotation (rad)", "transform.rotation")}>
+                <Form.Item label={labelFor("Rotation (°)", "transform.rotation")}>
                   <InputNumber
-                    step={0.1}
-                    value={tf.rotation ?? 0}
+                    step={5}
+                    precision={2}
+                    value={roundDisplay((tf.rotation ?? 0) * RAD_TO_DEG)}
                     onChange={(v) => {
-                      if (typeof v === "number") applyTransformPatch({ rotation: v });
+                      if (typeof v === "number") {
+                        applyTransformPatch({ rotation: Number((v * DEG_TO_RAD).toFixed(6)) });
+                      }
                     }}
                   />
                 </Form.Item>
                 <Form.Item label={labelFor("Scale X", "transform.scaleX")}>
                   <InputNumber
                     step={0.1}
-                    value={tf.scaleX ?? 1}
+                    precision={2}
+                    value={roundDisplay(tf.scaleX ?? 1)}
                     onChange={(v) => {
-                      if (typeof v === "number") applyTransformPatch({ scaleX: v });
+                      if (typeof v === "number") applyTransformPatch({ scaleX: roundDisplay(v) });
                     }}
                   />
                 </Form.Item>
                 <Form.Item label={labelFor("Scale Y", "transform.scaleY")}>
                   <InputNumber
                     step={0.1}
-                    value={tf.scaleY ?? 1}
+                    precision={2}
+                    value={roundDisplay(tf.scaleY ?? 1)}
                     onChange={(v) => {
-                      if (typeof v === "number") applyTransformPatch({ scaleY: v });
+                      if (typeof v === "number") applyTransformPatch({ scaleY: roundDisplay(v) });
                     }}
                   />
                 </Form.Item>
@@ -401,6 +454,129 @@ export function InspectorPanel({
                   onChange={(e) => applyNodePatch({ text: e.target.value }, "Update text")}
                 />
               </Form.Item>
+            </>
+          ) : null}
+
+          {displayNode.type === "Scene" ? (
+            <>
+              <Divider orientation="left" plain>
+                {i18n.t("scene.background")}
+              </Divider>
+              <Form.Item label={i18n.t("scene.backgroundColor")}>
+                <ColorPicker
+                  showText
+                  value={
+                    typeof displayNode.editor?.backgroundColor === "string"
+                      ? displayNode.editor.backgroundColor
+                      : "#0f172a"
+                  }
+                  onChangeComplete={(color) => {
+                    const hex = color.toHexString();
+                    const rgb = color.toRgb();
+                    const alpha = typeof rgb.a === "number" ? Number(rgb.a.toFixed(3)) : 1;
+                    applyNodePatch(
+                      {
+                        editor: {
+                          ...(displayNode.editor ?? {}),
+                          backgroundColor: color.toRgbString(),
+                          backgroundHex: hex,
+                          backgroundAlpha: alpha,
+                        },
+                      },
+                      "Set scene background color",
+                    );
+                  }}
+                />
+              </Form.Item>
+            </>
+          ) : null}
+
+          {displayNode.type === "CoreSysGrid" || displayNode.type === "CoreSysGridSeq" ? (
+            <>
+              <Divider orientation="left" plain>
+                {i18n.t("scene.gridConfig")}
+              </Divider>
+              <Space wrap>
+                <Form.Item label="Offset X">
+                  <InputNumber
+                    value={displayNode.offsetX ?? 0}
+                    onChange={(v) => {
+                      if (typeof v === "number") applyNodePatch({ offsetX: v }, "Set grid offsetX");
+                    }}
+                  />
+                </Form.Item>
+                <Form.Item label="Offset Y">
+                  <InputNumber
+                    value={displayNode.offsetY ?? 0}
+                    onChange={(v) => {
+                      if (typeof v === "number") applyNodePatch({ offsetY: v }, "Set grid offsetY");
+                    }}
+                  />
+                </Form.Item>
+              </Space>
+              <Space wrap>
+                <Form.Item label="Cell W">
+                  <InputNumber
+                    min={1}
+                    value={displayNode.cellWidth ?? 32}
+                    onChange={(v) => {
+                      if (typeof v === "number" && v > 0) {
+                        applyNodePatch({ cellWidth: v }, "Set grid cellWidth");
+                      }
+                    }}
+                  />
+                </Form.Item>
+                <Form.Item label="Cell H">
+                  <InputNumber
+                    min={1}
+                    value={displayNode.cellHeight ?? 32}
+                    onChange={(v) => {
+                      if (typeof v === "number" && v > 0) {
+                        applyNodePatch({ cellHeight: v }, "Set grid cellHeight");
+                      }
+                    }}
+                  />
+                </Form.Item>
+              </Space>
+              <Space wrap>
+                <Form.Item label="Cols">
+                  <InputNumber
+                    min={1}
+                    value={displayNode.cols ?? 8}
+                    onChange={(v) => {
+                      if (typeof v === "number" && v >= 1) {
+                        applyNodePatch({ cols: Math.round(v) }, "Set grid cols");
+                      }
+                    }}
+                  />
+                </Form.Item>
+                <Form.Item label="Rows">
+                  <InputNumber
+                    min={1}
+                    value={displayNode.rows ?? 6}
+                    onChange={(v) => {
+                      if (typeof v === "number" && v >= 1) {
+                        applyNodePatch({ rows: Math.round(v) }, "Set grid rows");
+                      }
+                    }}
+                  />
+                </Form.Item>
+                {displayNode.type === "CoreSysGridSeq" ? (
+                  <Form.Item label="Orientation">
+                    <Select
+                      style={{ width: 120 }}
+                      value={displayNode.orientation ?? "horizontal"}
+                      options={[
+                        { value: "horizontal", label: "horizontal" },
+                        { value: "vertical", label: "vertical" },
+                      ]}
+                      onChange={(orientation) =>
+                        applyNodePatch({ orientation }, "Set grid orientation")
+                      }
+                    />
+                  </Form.Item>
+                ) : null}
+              </Space>
             </>
           ) : null}
 

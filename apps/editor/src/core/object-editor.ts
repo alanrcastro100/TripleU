@@ -17,6 +17,34 @@ import {
 import { findSerializedNode } from "./scene-commands.js";
 
 const EPSILON = 1e-9;
+const MAX_RANGE_EXPANSION = 1000;
+
+/**
+ * Parses a clip frame list supporting both comma-separated indices ("0,1,2,3")
+ * and inclusive ranges ("0-3" or reverse "3-0", or mixed "0-2,5,7-9").
+ */
+export function parseFramesSpec(input: string): number[] {
+  const result: number[] = [];
+  for (const rawPart of input.split(",")) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const rangeMatch = /^(\d+)\s*-\s*(\d+)$/.exec(part);
+    if (rangeMatch) {
+      const start = Number.parseInt(rangeMatch[1]!, 10);
+      const end = Number.parseInt(rangeMatch[2]!, 10);
+      const step = start <= end ? 1 : -1;
+      const count = Math.min(Math.abs(end - start) + 1, MAX_RANGE_EXPANSION);
+      for (let i = 0; i < count; i++) {
+        result.push(start + i * step);
+      }
+      continue;
+    }
+    if (/^\d+$/.test(part)) {
+      result.push(Number.parseInt(part, 10));
+    }
+  }
+  return result;
+}
 
 export interface PreviewPlaybackState {
   readonly frameIndex: number;

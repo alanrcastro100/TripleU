@@ -1,4 +1,4 @@
-import { FolderOpenOutlined, PlusOutlined, SettingOutlined } from "@ant-design/icons";
+import { BookOutlined, FolderOpenOutlined, PlusOutlined, SettingOutlined } from "@ant-design/icons";
 import { Button, Card, Form, Input, InputNumber, List, Modal, Space, Typography } from "antd";
 import { useState } from "react";
 import type { EditorI18n } from "../i18n/i18n.js";
@@ -16,6 +16,19 @@ export interface WelcomeScreenProps {
   }) => Promise<void>;
   readonly onOpenProject: (manifestPath: string) => Promise<void>;
   readonly onOpenSettings: () => void;
+  readonly onOpenDocs?: () => void;
+}
+
+function slugifyProjectName(name: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, "")
+      .replace(/\s+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "") || "my-game"
+  );
 }
 
 export function WelcomeScreen({
@@ -24,8 +37,10 @@ export function WelcomeScreen({
   onCreateProject,
   onOpenProject,
   onOpenSettings,
+  onOpenDocs,
 }: WelcomeScreenProps) {
   const [createOpen, setCreateOpen] = useState(false);
+  const [dirManuallyEdited, setDirManuallyEdited] = useState(false);
   const [openPath, setOpenPath] = useState("");
   const [openModal, setOpenModal] = useState(false);
   const [form] = Form.useForm<{ name: string; projectDir: string; tickRate: number }>();
@@ -52,9 +67,16 @@ export function WelcomeScreen({
             </Title>
             <Text type="secondary">{i18n.t("welcome.subtitle")}</Text>
           </div>
-          <Button icon={<SettingOutlined />} onClick={onOpenSettings}>
-            {i18n.t("nav.settings")}
-          </Button>
+          <Space>
+            {onOpenDocs ? (
+              <Button icon={<BookOutlined />} onClick={onOpenDocs}>
+                {i18n.t("docs.open")}
+              </Button>
+            ) : null}
+            <Button icon={<SettingOutlined />} onClick={onOpenSettings}>
+              {i18n.t("nav.settings")}
+            </Button>
+          </Space>
         </div>
 
         <Space>
@@ -101,23 +123,38 @@ export function WelcomeScreen({
         title={i18n.t("welcome.createProject")}
         open={createOpen}
         onOk={() => void handleCreate()}
-        onCancel={() => setCreateOpen(false)}
+        onCancel={() => {
+          setCreateOpen(false);
+          setDirManuallyEdited(false);
+        }}
         okText={i18n.t("welcome.create")}
+        transitionName=""
+        maskTransitionName=""
       >
         <Form
           form={form}
           layout="vertical"
-          initialValues={{ name: "My TripleU Game", projectDir: "/projects/my-game", tickRate: 60 }}
+          initialValues={{
+            name: "My TripleU Game",
+            projectDir: "/projects/my-tripleu-game",
+            tickRate: 60,
+          }}
         >
           <Form.Item name="name" label={i18n.t("welcome.projectName")} rules={[{ required: true }]}>
-            <Input />
+            <Input
+              onChange={(e) => {
+                if (!dirManuallyEdited) {
+                  form.setFieldValue("projectDir", `/projects/${slugifyProjectName(e.target.value)}`);
+                }
+              }}
+            />
           </Form.Item>
           <Form.Item
             name="projectDir"
             label={i18n.t("welcome.projectDir")}
             rules={[{ required: true }]}
           >
-            <Input />
+            <Input onChange={() => setDirManuallyEdited(true)} />
           </Form.Item>
           <Form.Item name="tickRate" label={i18n.t("project.tickRate")}>
             <InputNumber min={15} max={240} style={{ width: "100%" }} />
@@ -130,6 +167,8 @@ export function WelcomeScreen({
         open={openModal}
         onOk={() => void handleOpen()}
         onCancel={() => setOpenModal(false)}
+        transitionName=""
+        maskTransitionName=""
       >
         <Input
           value={openPath}

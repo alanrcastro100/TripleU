@@ -22,6 +22,10 @@ export class TauriProjectFs implements ProjectFs {
     await invoke("write_text_atomic", { path, content });
   }
 
+  async writeBinary(path: string, content: Uint8Array): Promise<void> {
+    await invoke("write_binary_file", { path, bytes: Array.from(content) });
+  }
+
   async copyFile(srcPath: string, destPath: string): Promise<void> {
     await invoke("copy_file_cmd", { srcPath, destPath });
   }

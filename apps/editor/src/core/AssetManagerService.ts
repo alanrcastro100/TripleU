@@ -9,11 +9,37 @@ import {
 } from "./assets-gen.js";
 
 export interface ImportAssetOptions {
-  readonly sourcePath: string;
+  readonly sourcePath?: string;
+  readonly content?: Uint8Array;
   readonly targetRelPath: string;
   readonly type: AssetType;
   readonly key?: string;
   readonly uuid?: string;
+}
+
+export function inferAssetTypeFromFilename(filename: string): AssetType {
+  const lower = filename.toLowerCase();
+  if (
+    lower.endsWith(".ogg") ||
+    lower.endsWith(".wav") ||
+    lower.endsWith(".mp3") ||
+    lower.endsWith(".flac") ||
+    lower.endsWith(".m4a")
+  ) {
+    return "audio";
+  }
+  if (lower.endsWith(".fnt")) {
+    return "bitmapFont";
+  }
+  if (
+    lower.endsWith(".ttf") ||
+    lower.endsWith(".otf") ||
+    lower.endsWith(".woff") ||
+    lower.endsWith(".woff2")
+  ) {
+    return "font";
+  }
+  return "texture";
 }
 
 export interface RenameMoveAssetOptions {
@@ -91,8 +117,14 @@ export class AssetManagerService {
     assertNoKeyConflict(key, existingKeys);
 
     const destFullPath = joinPath(projectDir, relPath);
-    if (normalizePath(options.sourcePath) !== normalizePath(destFullPath)) {
-      await this.fs.copyFile(options.sourcePath, destFullPath);
+    if (options.content !== undefined) {
+      await this.fs.writeBinary(destFullPath, options.content);
+    } else if (options.sourcePath) {
+      if (normalizePath(options.sourcePath) !== normalizePath(destFullPath)) {
+        await this.fs.copyFile(options.sourcePath, destFullPath);
+      }
+    } else {
+      throw new Error("importAsset requires either content bytes or a sourcePath");
     }
 
     const assetId = options.uuid ?? generateUuid();
