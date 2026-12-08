@@ -1,5 +1,7 @@
 node_modules/
 dist/
+target/
+apps/editor/src-tauri/gen/
 coverage/
 *.u3settings.json
 .tripleu-backups/

@@ -27,6 +27,18 @@ fn write_text_atomic(path: String, content: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn write_binary_file(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
+    }
+    let tmp_path = target.with_extension("u3tmp");
+    fs::write(&tmp_path, &bytes).map_err(|e| format!("write tmp: {e}"))?;
+    fs::rename(&tmp_path, &target).map_err(|e| format!("rename tmp: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
 fn copy_file_cmd(src_path: String, dest_path: String) -> Result<(), String> {
     let dest = PathBuf::from(&dest_path);
     if let Some(parent) = dest.parent() {
@@ -102,6 +114,7 @@ fn main() {
             read_text_file,
             read_binary_file,
             write_text_atomic,
+            write_binary_file,
             copy_file_cmd,
             move_file_cmd,
             remove_path_cmd,

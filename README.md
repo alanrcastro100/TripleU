@@ -27,9 +27,19 @@ TripleU is a deterministic, fixed-timestep 2D web game engine (`@tripleu/*`) pai
 | `@tripleu/editor` | `apps/editor` | Tauri v2 + React + Ant Design desktop editor |
 | `@tripleu/starter-game` | `examples/starter-game` | Playable example game built on `@tripleu/*` |
 
-## Quickstart
+## Download & Run Standalone Editor (No CLI Required)
 
-Requires **Node.js ≥ 20** and **pnpm ≥ 9** (plus Rust toolchain only if building native Tauri desktop binaries).
+Download the pre-built desktop installer for your OS from the [**GitHub Releases**](https://github.com/alanrcastro100/TripleU/releases) page:
+
+- **Windows:** `TripleU Editor_1.0.0_x64-setup.exe` (NSIS) or `TripleU Editor_1.0.0_x64_en-US.msi`
+- **macOS:** `TripleU Editor_1.0.0_aarch64.dmg` (Apple Silicon) or `TripleU Editor_1.0.0_x64.dmg` (Intel)
+- **Linux:** `TripleU Editor_1.0.0_amd64.AppImage` or `TripleU Editor_1.0.0_amd64.deb`
+
+Install and launch **TripleU Editor** like any native desktop application — no Node.js, pnpm, or terminal required.
+
+## Building from Source / Contributor Quickstart
+
+Requires **Node.js ≥ 20** and **pnpm ≥ 9** (plus the [Rust toolchain](https://rustup.rs/) to compile native desktop installers).
 
 ```bash
 # 1. Install dependencies
@@ -38,13 +48,17 @@ pnpm install
 # 2. Build all workspace packages
 pnpm build
 
-# 3. Launch the Editor in dev mode (browser preview)
+# 3. Build a standalone bootable desktop installer + executable locally
+#    Outputs to apps/editor/src-tauri/target/release/bundle/
+pnpm build:editor
+
+# 4. (Optional) Launch the Editor in hot-reload dev mode
 pnpm --filter @tripleu/editor dev
 
-# 4. Run the Starter Game
+# 5. (Optional) Run the Starter Game
 pnpm --filter @tripleu/starter-game dev
 
-# 5. Run full verification suite (lint, typecheck, headless + audit tests)
+# 6. Run full verification suite (lint, typecheck, headless + audit tests)
 pnpm lint
 pnpm typecheck
 pnpm test

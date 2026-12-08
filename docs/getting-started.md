@@ -2,13 +2,27 @@
 
 This guide walks you through installing TripleU, creating your first project in the Editor, writing a deterministic TypeScript script, testing in Play-in-Editor, and exporting your game.
 
-## Prerequisites
+## Option A: Install the Standalone Desktop Editor (Recommended)
+
+No Node.js, pnpm, or command line is required:
+
+1. Download the installer for your OS from [**GitHub Releases**](https://github.com/alanrcastro100/TripleU/releases):
+   - **Windows:** `.exe` (NSIS) or `.msi`
+   - **macOS:** `.dmg` (Apple Silicon or Intel)
+   - **Linux:** `.AppImage` or `.deb`
+2. Run the installer and open **TripleU Editor** directly from your desktop / Applications menu.
+
+---
+
+## Option B: Build or Run from Source
+
+### Prerequisites
 
 - **Node.js** `>= 20`
 - **pnpm** `>= 9`
-- *(Optional, for native desktop builds)* **Rust** + **Tauri v2 prerequisites**
+- *(Required for standalone desktop builds)* **Rust** (`rustup`) + **Tauri v2 prerequisites**
 
-## 1. Install & Build
+### 1. Install & Build
 
 ```bash
 git clone https://github.com/alanrcastro100/TripleU.git
@@ -17,15 +31,23 @@ pnpm install
 pnpm build
 ```
 
-## 2. Launch the Editor
+### 2. Build Standalone Desktop Executable & Installer
 
-For fast browser-based development:
+```bash
+pnpm build:editor
+```
+
+This compiles the native Tauri v2 desktop binary and platform installers into `apps/editor/src-tauri/target/release/bundle/` (and the standalone executable at `apps/editor/src-tauri/target/release/tripleu-editor.exe` on Windows).
+
+### 3. (Optional) Run in Dev Mode
+
+For fast browser-based UI development:
 
 ```bash
 pnpm --filter @tripleu/editor dev
 ```
 
-For the native Tauri v2 desktop window:
+For the native Tauri v2 desktop window with hot reload:
 
 ```bash
 pnpm --filter @tripleu/editor tauri dev

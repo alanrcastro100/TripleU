@@ -3,7 +3,7 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/node_modules/**", "**/*.gen.ts"],
+    ignores: ["**/dist/**", "**/node_modules/**", "**/target/**", "**/src-tauri/gen/**", "**/*.gen.ts"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
