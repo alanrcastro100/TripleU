@@ -1,6 +1,6 @@
 [package]
 name = "tripleu-editor"
-version = "0.3.0"
+version = "1.0.0"
 description = "TripleU Desktop Game Editor"
 authors = ["TripleU"]
 edition = "2021"

@@ -122,19 +122,34 @@ export function EditorIcon({ name, size = 14, style }: EditorIconProps) {
   const customUrl = customIconsByName.get(name);
   if (customUrl) {
     return (
-      <img
-        src={customUrl}
-        alt={name}
-        width={size}
-        height={size}
+      <span
+        role="img"
+        aria-label={name}
+        className="anticon"
         style={{
-          display: "inline-block",
-          verticalAlign: "-0.15em",
-          objectFit: "contain",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          verticalAlign: "-0.125em",
           ...style,
         }}
-      />
+      >
+        <img
+          src={customUrl}
+          alt={name}
+          width={size}
+          height={size}
+          style={{
+            display: "block",
+            objectFit: "contain",
+          }}
+        />
+      </span>
     );
   }
-  return <span style={style}>{renderFallbackIcon(name)}</span>;
+  return (
+    <span className="anticon" style={style}>
+      {renderFallbackIcon(name)}
+    </span>
+  );
 }

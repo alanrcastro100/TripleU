@@ -253,6 +253,7 @@ export function SceneViewport({
     readonly patch: Partial<Transform2DData>;
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [hoverCursor, setHoverCursor] = useState<string | null>(null);
   const [assetDimsVersion, setAssetDimsVersion] = useState(0);
 
   const effectiveScene = useMemo(() => {
@@ -630,6 +631,7 @@ export function SceneViewport({
         startRot: tf?.rotation ?? 0,
       });
     } else if (gizmoMode === "scale") {
+      if (node.type === "Camera") return;
       const nodeRot = tf?.rotation ?? 0;
       const dx = worldPt.x - nodeX;
       const dy = worldPt.y - nodeY;
@@ -653,8 +655,91 @@ export function SceneViewport({
     }
   };
 
+  const hitTestNodeAtWorld = (worldPt: { readonly x: number; readonly y: number }): string | null => {
+    for (let i = projected.snapshot.items.length - 1; i >= 0; i--) {
+      const item = projected.snapshot.items[i]!;
+      const { w, h } = getItemBaseDimensions(item, assetDimsMap);
+      const bw = Math.max(16, w * Math.abs(item.scaleX));
+      const bh = Math.max(16, h * Math.abs(item.scaleY));
+      const dx = worldPt.x - item.x;
+      const dy = worldPt.y - item.y;
+      const cos = Math.cos(-item.rotation);
+      const sin = Math.sin(-item.rotation);
+      const localX = dx * cos - dy * sin;
+      const localY = dx * sin + dy * cos;
+      const minX = -bw * item.anchorX;
+      const minY = -bh * item.anchorY;
+      if (
+        localX >= minX &&
+        localX <= minX + bw &&
+        localY >= minY &&
+        localY <= minY + bh
+      ) {
+        return item.entityId.includes("/") ? item.entityId.split("/")[0]! : item.entityId;
+      }
+    }
+    for (const m of spritelessMarkers) {
+      if (Math.hypot(worldPt.x - m.x, worldPt.y - m.y) <= 24 / cam.zoom) {
+        return m.id;
+      }
+    }
+    return null;
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!rendererRef.current || !selectedNodeId) return;
+    const worldPt = clientToWorld(e.clientX, e.clientY);
+    const hitId = hitTestNodeAtWorld(worldPt);
+    if (hitId === selectedNodeId) {
+      const order: readonly GizmoMode[] = ["select", "move", "rotate", "scale"];
+      const next = order[(order.indexOf(gizmoMode) + 1) % order.length]!;
+      setGizmoMode(next);
+    }
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragState || !layout) return;
+    if (!dragState) {
+      if (gizmoMode === "scale" && selectedBox && mountRef.current) {
+        const rect = mountRef.current.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const rad = (selectedBox.rotDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const corners = [
+          { lx: selectedBox.rectX, ly: selectedBox.rectY },
+          { lx: selectedBox.rectX + selectedBox.w, ly: selectedBox.rectY },
+          { lx: selectedBox.rectX, ly: selectedBox.rectY + selectedBox.h },
+          { lx: selectedBox.rectX + selectedBox.w, ly: selectedBox.rectY + selectedBox.h },
+        ];
+        let matchedCursor: string | null = null;
+        for (const c of corners) {
+          const cx = selectedBox.x + (c.lx * cos - c.ly * sin);
+          const cy = selectedBox.y + (c.lx * sin + c.ly * cos);
+          if (Math.hypot(px - cx, py - cy) <= 10) {
+            const angleDeg =
+              (((Math.atan2(cy - selectedBox.y, cx - selectedBox.x) * 180) / Math.PI) % 180 +
+                180) %
+              180;
+            if (angleDeg < 22.5 || angleDeg >= 157.5) {
+              matchedCursor = "ew-resize";
+            } else if (angleDeg < 67.5) {
+              matchedCursor = "nwse-resize";
+            } else if (angleDeg < 112.5) {
+              matchedCursor = "ns-resize";
+            } else {
+              matchedCursor = "nesw-resize";
+            }
+            break;
+          }
+        }
+        if (matchedCursor !== hoverCursor) setHoverCursor(matchedCursor);
+      } else if (hoverCursor !== null) {
+        setHoverCursor(null);
+      }
+      return;
+    }
+    if (!layout) return;
 
     if (dragState.kind === "pan") {
       const dx = (e.clientX - dragState.startClientX) / (layout.scaleX * editorCamera.zoom);
@@ -879,10 +964,14 @@ export function SceneViewport({
       <div
         ref={mountRef}
         onWheel={handleWheel}
+        onDoubleClick={handleDoubleClick}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
+        onPointerLeave={() => {
+          setHoverCursor(null);
+          handlePointerUp();
+        }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
         onContextMenu={(e) => {
@@ -897,9 +986,11 @@ export function SceneViewport({
           cursor:
             dragState?.kind === "pan"
               ? "grabbing"
-              : gizmoMode === "select"
-                ? "default"
-                : "crosshair",
+              : hoverCursor
+                ? hoverCursor
+                : gizmoMode === "select"
+                  ? "default"
+                  : "crosshair",
         }}
       >
         {layout ? (

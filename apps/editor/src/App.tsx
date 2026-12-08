@@ -3,6 +3,7 @@ import type {
   ScriptConstructor,
   SerializedNode,
   SerializedNodeType,
+  ViewportConfig,
 } from "@tripleu/runtime";
 import {
   Alert,
@@ -10,6 +11,7 @@ import {
   ConfigProvider,
   Divider,
   Dropdown,
+  Input,
   Layout,
   List,
   Menu,
@@ -140,6 +142,8 @@ export function App() {
   const [pickerSelectedAssetId, setPickerSelectedAssetId] = useState<string | undefined>(
     undefined,
   );
+  const [pickerPendingFile, setPickerPendingFile] = useState<File | null>(null);
+  const [pickerRelPath, setPickerRelPath] = useState("");
   const [playing, setPlaying] = useState(false);
   const [playKey, setPlayKey] = useState(0);
   const [scriptsStale, setScriptsStale] = useState(false);
@@ -220,6 +224,7 @@ export function App() {
     name: string;
     projectDir: string;
     tickRate: number;
+    viewport?: ViewportConfig;
   }) => {
     try {
       const created = await persistence.createProject(opts);
@@ -310,6 +315,8 @@ export function App() {
     if (!doc || !docState) return;
     if (type === "EntitySprite" || type === "EntityTilingSprite" || type === "SoundBasic") {
       setPickerSelectedAssetId(undefined);
+      setPickerPendingFile(null);
+      setPickerRelPath("");
       setPendingAssetNode({ parentId, type });
       return;
     }
@@ -1135,9 +1142,20 @@ export function App() {
           })}
           transitionName=""
           maskTransitionName=""
-          onCancel={() => setPendingAssetNode(null)}
+          onCancel={() => {
+            setPendingAssetNode(null);
+            setPickerPendingFile(null);
+            setPickerRelPath("");
+          }}
           footer={[
-            <Button key="cancel" onClick={() => setPendingAssetNode(null)}>
+            <Button
+              key="cancel"
+              onClick={() => {
+                setPendingAssetNode(null);
+                setPickerPendingFile(null);
+                setPickerRelPath("");
+              }}
+            >
               {i18n.t("object.cancelEdit")}
             </Button>,
             <Button
@@ -1147,6 +1165,8 @@ export function App() {
                   createNodeNow(pendingAssetNode.parentId, pendingAssetNode.type);
                 }
                 setPendingAssetNode(null);
+                setPickerPendingFile(null);
+                setPickerRelPath("");
               }}
             >
               {i18n.t("scene.pickAssetSkip")}
@@ -1154,9 +1174,36 @@ export function App() {
             <Button
               key="confirm"
               type="primary"
-              disabled={!pickerSelectedAssetId}
+              disabled={!pickerSelectedAssetId && (!pickerPendingFile || !pickerRelPath.trim())}
               onClick={() => {
-                if (pendingAssetNode && pickerSelectedAssetId) {
+                if (!pendingAssetNode) return;
+                if (pickerPendingFile && assetService) {
+                  const assetType =
+                    pendingAssetNode.type === "SoundBasic" ? "audio" : "texture";
+                  const relPath = pickerRelPath.trim();
+                  const fileToImport = pickerPendingFile;
+                  const targetNode = pendingAssetNode;
+                  void (async () => {
+                    try {
+                      const buf = await fileToImport.arrayBuffer();
+                      const { assetId } = await assetService.importAsset({
+                        type: assetType,
+                        targetRelPath: relPath,
+                        content: new Uint8Array(buf),
+                      });
+                      const url = URL.createObjectURL(fileToImport);
+                      setAssetUrls((prev) => ({ ...prev, [assetId]: url }));
+                      createNodeNow(targetNode.parentId, targetNode.type, assetId);
+                      setPendingAssetNode(null);
+                      setPickerPendingFile(null);
+                      setPickerRelPath("");
+                    } catch (err) {
+                      void message.error(err instanceof Error ? err.message : String(err));
+                    }
+                  })();
+                  return;
+                }
+                if (pickerSelectedAssetId) {
                   createNodeNow(
                     pendingAssetNode.parentId,
                     pendingAssetNode.type,
@@ -1183,7 +1230,13 @@ export function App() {
                   optionFilterProp="label"
                   placeholder={i18n.t("scene.pickExistingAsset")}
                   value={pickerSelectedAssetId}
-                  onChange={(val) => setPickerSelectedAssetId(val)}
+                  onChange={(val) => {
+                    setPickerSelectedAssetId(val);
+                    if (val) {
+                      setPickerPendingFile(null);
+                      setPickerRelPath("");
+                    }
+                  }}
                   options={Object.entries(docState.manifest.assets)
                     .filter(([, a]) =>
                       pendingAssetNode.type === "SoundBasic"
@@ -1212,33 +1265,10 @@ export function App() {
                       : ".png,.jpg,.jpeg,.webp,.gif,.svg"
                   }
                   beforeUpload={(file) => {
-                    if (!assetService || !pendingAssetNode) return false;
-                    const assetType =
-                      pendingAssetNode.type === "SoundBasic" ? "audio" : "texture";
-                    const folder = assetType === "audio" ? "audio" : "sprites";
-                    const relPath = `assets/${folder}/${file.name}`;
-                    void (async () => {
-                      try {
-                        const buf = await file.arrayBuffer();
-                        const { assetId } = await assetService.importAsset({
-                          type: assetType,
-                          targetRelPath: relPath,
-                          content: new Uint8Array(buf),
-                        });
-                        const url = URL.createObjectURL(file);
-                        setAssetUrls((prev) => ({ ...prev, [assetId]: url }));
-                        createNodeNow(
-                          pendingAssetNode.parentId,
-                          pendingAssetNode.type,
-                          assetId,
-                        );
-                        setPendingAssetNode(null);
-                      } catch (err) {
-                        void message.error(
-                          err instanceof Error ? err.message : String(err),
-                        );
-                      }
-                    })();
+                    const folder = pendingAssetNode.type === "SoundBasic" ? "audio" : "sprites";
+                    setPickerPendingFile(file);
+                    setPickerRelPath(`assets/${folder}/${file.name}`);
+                    setPickerSelectedAssetId(undefined);
                     return false;
                   }}
                 >
@@ -1246,9 +1276,20 @@ export function App() {
                     <InboxOutlined />
                   </p>
                   <p className="ant-upload-text" style={{ fontSize: 13 }}>
-                    {i18n.t("files.dropOrBrowse")}
+                    {pickerPendingFile ? pickerPendingFile.name : i18n.t("files.dropOrBrowse")}
                   </p>
                 </Upload.Dragger>
+                {pickerPendingFile ? (
+                  <div style={{ marginTop: 10 }}>
+                    <Text style={{ display: "block", marginBottom: 4, fontSize: 12 }}>
+                      {i18n.t("files.targetPath")}
+                    </Text>
+                    <Input
+                      value={pickerRelPath}
+                      onChange={(e) => setPickerRelPath(e.target.value)}
+                    />
+                  </div>
+                ) : null}
               </div>
             </Space>
           ) : null}

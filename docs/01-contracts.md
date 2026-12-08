@@ -1,7 +1,7 @@
 # TripleU — Core Contracts & Schemas
 
-> **Status:** Canonical v1.0 Contract Specification.
-> Any change to these schemas requires bumping `formatVersion` or updating an ADR before modifying code.
+> **Status:** Frozen v1.0.0 Contract Specification (`formatVersion: 1`).
+> Any breaking change to these schemas requires bumping `formatVersion` and recording an ADR before modifying code.
 
 ---
 

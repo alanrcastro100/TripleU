@@ -390,26 +390,30 @@ export function InspectorPanel({
                     }}
                   />
                 </Form.Item>
-                <Form.Item label={labelFor("Scale X", "transform.scaleX")}>
-                  <InputNumber
-                    step={0.1}
-                    precision={2}
-                    value={roundDisplay(tf.scaleX ?? 1)}
-                    onChange={(v) => {
-                      if (typeof v === "number") applyTransformPatch({ scaleX: roundDisplay(v) });
-                    }}
-                  />
-                </Form.Item>
-                <Form.Item label={labelFor("Scale Y", "transform.scaleY")}>
-                  <InputNumber
-                    step={0.1}
-                    precision={2}
-                    value={roundDisplay(tf.scaleY ?? 1)}
-                    onChange={(v) => {
-                      if (typeof v === "number") applyTransformPatch({ scaleY: roundDisplay(v) });
-                    }}
-                  />
-                </Form.Item>
+                {displayNode.type !== "Camera" ? (
+                  <>
+                    <Form.Item label={labelFor("Scale X", "transform.scaleX")}>
+                      <InputNumber
+                        step={0.1}
+                        precision={2}
+                        value={roundDisplay(tf.scaleX ?? 1)}
+                        onChange={(v) => {
+                          if (typeof v === "number") applyTransformPatch({ scaleX: roundDisplay(v) });
+                        }}
+                      />
+                    </Form.Item>
+                    <Form.Item label={labelFor("Scale Y", "transform.scaleY")}>
+                      <InputNumber
+                        step={0.1}
+                        precision={2}
+                        value={roundDisplay(tf.scaleY ?? 1)}
+                        onChange={(v) => {
+                          if (typeof v === "number") applyTransformPatch({ scaleY: roundDisplay(v) });
+                        }}
+                      />
+                    </Form.Item>
+                  </>
+                ) : null}
               </Space>
             </>
           ) : null}
